@@ -78,7 +78,7 @@ export default function Dashboard({ me }) {
       </div>
       <div className="grid2">
         <div className="card" style={{ display: 'flex', flexDirection: 'column' }}>
-          <h4>Fleet map · CARLA Town03</h4>
+          <h4>Fleet map · simulated road grid</h4>
           <div style={{ flex: 1 }}><FleetMap vehicles={map.data?.vehicles} /></div>
         </div>
         <div className="card">

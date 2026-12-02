@@ -15,7 +15,7 @@ import requests
 
 import carla_sim
 
-API = os.getenv("SIM_API", "http://localhost:8000")
+API = os.getenv("SIM_API", "http://localhost:8100")
 B = f"{API}/api/v1"
 PASSWORD = os.getenv("DEMO_PASSWORD", "SmartFleet2026")
 results = []

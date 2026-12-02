@@ -1,4 +1,4 @@
-"""CARLA-style fleet simulator for the SmartFleet dashboard demo.
+"""Python fleet simulator for the SmartFleet dashboard demo (a stand-in for CARLA, which is not used yet).
 
 Continuous mode (terminal 1):   python carla_sim.py
 Trigger one hazard (terminal 2): python carla_sim.py --scenario collision --vehicle v07
@@ -6,7 +6,7 @@ Backfill 7 days of history:      python carla_sim.py --backfill 7
 
 Vehicles drive loops on a Town03-like road grid and send 1 Hz telemetry (heartbeats). Hazards are sent
 to the alert-module stub with evidence (a camera frame and/or audio clip) uploaded to S3 via presigned URLs.
-Optional: --carla HOST reads real vehicle positions from a running CARLA server instead of the loops.
+Optional and untested: --carla HOST reads vehicle positions from a running CARLA server instead of the loops.
 """
 import argparse
 import io
@@ -22,7 +22,7 @@ from datetime import datetime, timezone
 import requests
 from PIL import Image, ImageDraw
 
-API = os.getenv("SIM_API", "http://localhost:8000")
+API = os.getenv("SIM_API", "http://localhost:8100")
 KEY = os.getenv("SIM_API_KEY", "sim-local-key")
 ROADS_X = [-100, 0, 100, 200]          # must match the road grid drawn by the frontend map
 ROADS_Y = [-150, -50, 50, 150]
@@ -62,7 +62,7 @@ class Car:
 
 
 def make_frame(vid: str, hazard: str, conf: float) -> bytes:
-    """Synthetic dash-cam frame with a detection box (stands in for a CARLA RGB camera image)."""
+    """Synthetic dash-cam frame with a detection box (a stand-in for a real camera image)."""
     img = Image.new("RGB", (640, 360), (135, 180, 225))
     d = ImageDraw.Draw(img)
     d.rectangle([0, 190, 640, 360], fill=(70, 72, 76))
@@ -82,7 +82,7 @@ def make_frame(vid: str, hazard: str, conf: float) -> bytes:
     d.rectangle([box[0], box[1] - 22, box[0] + 190, box[1]], fill=(230, 30, 30))
     d.text((box[0] + 6, box[1] - 18), f"{hazard} {conf:.2f}", fill=(255, 255, 255))
     d.rectangle([0, 0, 640, 24], fill=(0, 0, 0))
-    d.text((8, 6), f"{vid}  CAM_FRONT  {datetime.now(timezone.utc):%Y-%m-%d %H:%M:%S}Z  CARLA Town03",
+    d.text((8, 6), f"{vid}  CAM_FRONT  {datetime.now(timezone.utc):%Y-%m-%d %H:%M:%S}Z  SIMULATED",
            fill=(255, 255, 255))
     buf = io.BytesIO()
     img.save(buf, "JPEG", quality=85)
@@ -154,7 +154,7 @@ def main():
     ap.add_argument("--hazard-every", type=float, default=25, help="mean seconds between random hazards")
     ap.add_argument("--drop", nargs="*", default=["v11"], help="vehicles that stop sending heartbeats")
     ap.add_argument("--backfill", type=int, metavar="DAYS", help="generate DAYS of closed history and exit")
-    ap.add_argument("--carla", metavar="HOST", help="read positions from a CARLA server")
+    ap.add_argument("--carla", metavar="HOST", help="read positions from a CARLA server (untested)")
     a = ap.parse_args()
 
     if a.backfill:

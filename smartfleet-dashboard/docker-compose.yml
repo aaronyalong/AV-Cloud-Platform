@@ -1,14 +1,14 @@
-# Local stack for testing before AWS: PostgreSQL + MongoDB (DocumentDB stand-in) + Moto (S3 stand-in) + API + worker
+# Local stack for testing before AWS. Host ports avoid the team stack (8000, 5432, 27017): PostgreSQL + MongoDB (DocumentDB stand-in) + Moto (S3 stand-in) + API + worker
 services:
   postgres:
     image: postgres:16
     environment: { POSTGRES_USER: postgres, POSTGRES_PASSWORD: postgres }
     volumes: [ "./local/initdb:/docker-entrypoint-initdb.d:ro" ]
-    ports: [ "5432:5432" ]
+    ports: [ "5433:5432" ]
     healthcheck: { test: ["CMD-SHELL", "pg_isready -U postgres"], interval: 3s, retries: 20 }
   mongo:
     image: mongo:7
-    ports: [ "27017:27017" ]
+    ports: [ "27018:27017" ]
   minio:   # S3 stand-in. MinIO's images left Docker Hub in Sept 2026, so this runs Moto's S3 emulator instead.
     image: motoserver/moto:latest
     environment: { MOTO_PORT: "9000" }
@@ -27,7 +27,7 @@ services:
       AWS_SECRET_ACCESS_KEY: minioadmin
       AWS_REGION: us-east-1
       SIM_API_KEY: sim-local-key
-    ports: [ "8000:8000" ]
+    ports: [ "8100:8000" ]
   worker:
     <<: *app
     command: ["python", "-m", "app.worker"]
