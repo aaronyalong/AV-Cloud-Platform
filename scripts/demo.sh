@@ -31,7 +31,7 @@ API_PID=$!
 # Stop the API on exit, keeping the simulator's exit status. "|| true" because
 # set -e also applies here, and wait reports the API's SIGTERM as status 143.
 trap 'status=$?; kill "$API_PID" 2>/dev/null; wait "$API_PID" 2>/dev/null || true; exit $status' EXIT
-for attempt in {1..40}; do
+for attempt in {1..120}; do
     if ! kill -0 "$API_PID" 2>/dev/null; then
         wait "$API_PID"
         exit 1
@@ -39,7 +39,7 @@ for attempt in {1..40}; do
     if curl --silent --fail "http://127.0.0.1:$API_PORT/health/ready" >/dev/null; then
         break
     fi
-    if [ "$attempt" = 40 ]; then
+    if [ "$attempt" = 120 ]; then
         echo "API did not become ready on port $API_PORT" >&2
         kill "$API_PID" 2>/dev/null || true
         wait "$API_PID" 2>/dev/null || true
