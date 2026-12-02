@@ -4,6 +4,7 @@ The API authorizes the key before issuing a link: its tenant must be the
 caller's, and its vehicle must be visible to the caller through RLS.
 """
 
+import asyncio
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -22,7 +23,7 @@ MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 
 @router.put("/api/v1/media/upload", status_code=201)
 async def upload_media(request: Request, tenant_id: Tenant, key: str) -> dict:
-    """Store an audio clip or camera frame under the local media directory."""
+    """Store an audio clip or camera frame in the media store."""
     try:
         media_key = MediaKey.parse(key)
     except MediaKeyError as error:
@@ -35,7 +36,8 @@ async def upload_media(request: Request, tenant_id: Tenant, key: str) -> dict:
         raise HTTPException(422, "media payload must not be empty")
     if len(data) > MAX_UPLOAD_BYTES:
         raise HTTPException(413, "media payload exceeds 10 MiB limit")
-    request.app.state.media_store.save_bytes(tenant_id, str(media_key), data)
+    store = request.app.state.media_store
+    await asyncio.to_thread(store.save_bytes, tenant_id, str(media_key), data)
     return {"key": str(media_key), "size_bytes": len(data)}
 
 
@@ -59,7 +61,10 @@ async def local_media(
 ) -> FileResponse:
     """Serves a signed link, standing in for S3. No tenant header: the
     signature is the permission, as with a presigned URL."""
-    path = request.app.state.media_store.verified_path(key, expires, signature)
+    store = request.app.state.media_store
+    if not hasattr(store, "verified_path"):  # with S3, links go straight to S3
+        raise HTTPException(404, "media not found")
+    path = store.verified_path(key, expires, signature)
     if path is None:
         raise HTTPException(403, "link is invalid or has expired")
     if not path.is_file():

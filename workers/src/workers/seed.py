@@ -18,6 +18,7 @@ from pathlib import Path
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
+from avdata.media import MediaStore, open_media_store
 from avdata.postgres import tenant_transaction
 from workers.devices import seed_sensors
 
@@ -133,8 +134,8 @@ def _sample_wav_bytes(seconds: float = 2.0, rate: int = 16000) -> bytes:
     return buf.getvalue()
 
 
-def seed_demo_media(media_dir: Path) -> list[str]:
-    """Write sample frames and audio clips (local stand-in for S3)."""
+def seed_demo_media(store: MediaStore) -> list[str]:
+    """Store sample frames and audio clips in S3 or its local stand-in."""
     keys = []
     wav_bytes = _sample_wav_bytes()
     for tenant_id, (_, demo_vehicles) in DEMO_FLEET.items():
@@ -143,19 +144,14 @@ def seed_demo_media(media_dir: Path) -> list[str]:
             frame_key = SAMPLE_FRAME_KEY.format(
                 tenant_id=tenant_id, vehicle_id=vehicle_id
             )
-            frame_path = media_dir / frame_key
-            frame_path.parent.mkdir(parents=True, exist_ok=True)
-            frame_path.write_text(
-                SAMPLE_FRAME_SVG.format(tenant_id=tenant_id, vehicle_id=vehicle_id)
-            )
+            frame = SAMPLE_FRAME_SVG.format(tenant_id=tenant_id, vehicle_id=vehicle_id)
+            store.save_bytes(tenant_id, frame_key, frame.encode())
             keys.append(frame_key)
 
             audio_key = SAMPLE_AUDIO_KEY.format(
                 tenant_id=tenant_id, vehicle_id=vehicle_id
             )
-            audio_path = media_dir / audio_key
-            audio_path.parent.mkdir(parents=True, exist_ok=True)
-            audio_path.write_bytes(wav_bytes)
+            store.save_bytes(tenant_id, audio_key, wav_bytes)
             keys.append(audio_key)
     return keys
 
@@ -172,7 +168,13 @@ async def main() -> None:
     for tenant_id, (_, vehicles) in DEMO_FLEET.items():
         everything = vehicles + TRAFFIC_FLEET.get(tenant_id, [])
         print(f"{tenant_id}: {', '.join(v for v, _ in everything)}")
-    keys = seed_demo_media(Path(os.environ.get("MEDIA_DIR", "media")))
+    store = open_media_store(
+        Path(os.environ.get("MEDIA_DIR", "media")),
+        b"",
+        os.environ.get("MEDIA_BUCKET"),
+        os.environ.get("AWS_REGION"),
+    )
+    keys = seed_demo_media(store)
     print(f"media: {len(keys)} sample frames, e.g. {keys[0]}")
 
 

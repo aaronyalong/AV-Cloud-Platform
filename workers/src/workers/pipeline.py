@@ -5,8 +5,12 @@
     uv run --env-file .env python -m workers.pipeline --replay-duplicates 20
 
 The audio detector runs alongside them, classifying the sound clips the
-vehicles upload. Ctrl-C sends a disconnect for every running vehicle, waits
-for the worker to store everything queued, then exits.
+vehicles upload, and the alert notifier announces new high-severity alerts.
+Ctrl-C sends a disconnect for every running vehicle, waits for the worker to
+store everything queued, then exits.
+
+Three AWS services replace their local stand-ins when configured in .env:
+QUEUE_URL (SQS), MEDIA_BUCKET (S3), and ALERT_TOPIC_ARN (SNS).
 """
 
 import argparse
@@ -19,13 +23,16 @@ from pathlib import Path
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from avdata import mongo as avmongo
+from avdata.media import MediaStore, open_media_store
 from workers.detection import AudioDetector
 from workers.devices import SensorAgent
 from workers.downlink import CommandDownlink
 from workers.ingest import IngestWorker
+from workers.notify import AlertNotifier, LogNotifier, SnsNotifier
 from workers.queue import InProcessQueue
 from workers.seed import DEMO_FLEET
 from workers.simulator import Simulator
+from workers.sqs import SqsQueue
 
 logger = logging.getLogger("workers.pipeline")
 STATS_INTERVAL_S = 10
@@ -74,11 +81,11 @@ async def log_stats(worker: IngestWorker, detector: AudioDetector | None) -> Non
             logger.info("Audio detections: %s", dict(sorted(detector.stats.items())))
 
 
-def start_detector(mongo_db, media_dir: Path) -> AudioDetector | None:
+def start_detector(mongo_db, media_store: MediaStore) -> AudioDetector | None:
     """The audio detector, or None if its model can't be loaded. The rest of the
     pipeline runs either way."""
     try:
-        detector = AudioDetector(mongo_db, media_dir, list(DEMO_FLEET))
+        detector = AudioDetector(mongo_db, media_store, list(DEMO_FLEET))
     except (OSError, ValueError, KeyError) as error:
         logger.warning("Audio detector not started: %s", error)
         return None
@@ -111,11 +118,31 @@ async def main() -> None:
     args = parse_args()
     engine = create_async_engine(require_env("APP_DATABASE_URL"))
     mongo = avmongo.connect(require_env("MONGO_URL"))
-    queue = InProcessQueue()
     mongo_db = mongo[require_env("MONGO_DB")]
     worker = IngestWorker(engine, mongo_db)
-    media_dir = Path(os.environ.get("MEDIA_DIR", "media"))
-    detector = start_detector(mongo_db, media_dir)
+
+    # Each AWS service is used only when configured; otherwise its local stand-in.
+    region = os.environ.get("AWS_REGION")
+    queue_url = os.environ.get("QUEUE_URL")
+    bucket = os.environ.get("MEDIA_BUCKET")
+    topic_arn = os.environ.get("ALERT_TOPIC_ARN")
+    queue = SqsQueue(queue_url, region) if queue_url else InProcessQueue()
+    media_store = open_media_store(
+        Path(os.environ.get("MEDIA_DIR", "media")), b"", bucket, region
+    )
+    notifier = AlertNotifier(
+        mongo_db,
+        list(DEMO_FLEET),
+        SnsNotifier(topic_arn, region) if topic_arn else LogNotifier(),
+        os.environ.get("DASHBOARD_URL"),
+    )
+    logger.info(
+        "Queue: %s. Media: %s. Notifications: %s.",
+        "Amazon SQS" if queue_url else "in-process",
+        f"Amazon S3 ({bucket})" if bucket else "local folder",
+        "Amazon SNS" if topic_arn else "log only",
+    )
+    detector = start_detector(mongo_db, media_store)
     simulator = Simulator(
         queue,
         run_id=args.run_id,
@@ -125,7 +152,7 @@ async def main() -> None:
         replay_after_s=args.replay_after,
         traffic=True,
         # Vehicles only upload sound clips when something will analyse them.
-        media_dir=media_dir if detector else None,
+        media_store=media_store if detector else None,
     )
 
     stopping = asyncio.Event()
@@ -150,6 +177,7 @@ async def main() -> None:
         SensorAgent(engine, simulator, list(DEMO_FLEET)).run()
     )
     background = [sim_task, downlink_task, sensor_task, connectivity_task]
+    background.append(asyncio.create_task(notifier.run()))
     if detector:
         background.append(asyncio.create_task(detector.run()))
     try:

@@ -31,7 +31,7 @@ from app.routes import (
     vehicles,
 )
 from avdata import mongo as avmongo
-from avdata.media import LocalMediaStore
+from avdata.media import open_media_store
 
 
 @asynccontextmanager
@@ -44,7 +44,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.mongo_db = mongo[settings.mongo_db]
     app.state.metrics = ApiMetrics()
     signing_key = settings.media_signing_key or secrets.token_hex(32)
-    app.state.media_store = LocalMediaStore(settings.media_dir, signing_key.encode())
+    app.state.media_store = open_media_store(
+        settings.media_dir,
+        signing_key.encode(),
+        settings.media_bucket,
+        settings.aws_region,
+    )
     app.state.auth_key = (settings.auth_signing_key or secrets.token_hex(32)).encode()
     app.state.auth_required = settings.auth_required
     try:

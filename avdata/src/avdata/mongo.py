@@ -387,6 +387,41 @@ class TenantDocuments:
         )
         return [_format_alert(doc) async for doc in cursor]
 
+    async def alerts_awaiting_notification(
+        self, severity: str, since: datetime, limit: int = 50
+    ) -> list[dict]:
+        """Open alerts of this severity raised at or after `since` that staff
+        have not been notified about, oldest first."""
+        query = {
+            "tenant_id": self.tenant_id,
+            "severity": severity,
+            "status": {"$in": list(ACTIVE_ALERT_STATUSES)},
+            "created_at": {"$gte": since},
+            "notified_at": {"$exists": False},
+        }
+        cursor = self._db[ALERTS].find(query).sort("created_at", ASCENDING).limit(limit)
+        return [_format_alert(doc) async for doc in cursor]
+
+    async def mark_notified(self, alert_id: str, when: datetime) -> bool:
+        """Record that the alert's notification is being sent. False if another
+        notifier already claimed it."""
+        result = await self._db[ALERTS].update_one(
+            {
+                "_id": f"{self.tenant_id}:{alert_id}",
+                "tenant_id": self.tenant_id,
+                "notified_at": {"$exists": False},
+            },
+            {"$set": {"notified_at": when}},
+        )
+        return result.modified_count == 1
+
+    async def clear_notified(self, alert_id: str) -> None:
+        """Undo mark_notified after a failed send, so it is tried again."""
+        await self._db[ALERTS].update_one(
+            {"_id": f"{self.tenant_id}:{alert_id}", "tenant_id": self.tenant_id},
+            {"$unset": {"notified_at": ""}},
+        )
+
     async def alert(self, alert_id: str) -> dict | None:
         """Retrieve a single alert for this tenant, or None if not found."""
         if not alert_id:

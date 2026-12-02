@@ -1,11 +1,18 @@
 """Media keys and signed download links."""
 
+import io
 import time
 from urllib.parse import parse_qs, unquote, urlsplit
 
 import pytest
 
-from avdata.media import LocalMediaStore, MediaKey, MediaKeyError
+from avdata.media import (
+    LocalMediaStore,
+    MediaKey,
+    MediaKeyError,
+    S3MediaStore,
+    open_media_store,
+)
 
 KEY = "t-acme/r1/veh-07/camera/frame-0001.jpg"
 
@@ -79,3 +86,68 @@ def test_save_bytes_writes_tenant_media_and_blocks_cross_tenant(store, tmp_path)
     assert saved.read_bytes() == b"RIFFtest"
     with pytest.raises(MediaKeyError):
         store.save_bytes("t-beta", audio_key, b"nope")
+
+
+# ---- S3
+
+
+class FakeS3:
+    """An in-memory stand-in for the S3 client calls S3MediaStore makes."""
+
+    def __init__(self) -> None:
+        self.objects: dict[tuple[str, str], tuple[bytes, str]] = {}
+
+    def put_object(self, Bucket, Key, Body, ContentType):
+        self.objects[(Bucket, Key)] = (Body, ContentType)
+
+    def get_object(self, Bucket, Key):
+        from botocore.exceptions import ClientError
+
+        if (Bucket, Key) not in self.objects:
+            raise ClientError({"Error": {"Code": "NoSuchKey"}}, "GetObject")
+        return {"Body": io.BytesIO(self.objects[(Bucket, Key)][0])}
+
+
+def test_s3_store_saves_and_reads_files_with_their_content_type():
+    client = FakeS3()
+    s3 = S3MediaStore("av-media", "us-east-2", client=client)
+    s3.save_bytes("t-acme", "t-acme/r1/veh-07/audio/clip.wav", b"RIFF")
+    s3.save_bytes("t-acme", "t-acme/r1/veh-07/camera/frame.svg", b"<svg/>")
+
+    assert s3.read_bytes("t-acme/r1/veh-07/audio/clip.wav") == b"RIFF"
+    types = {
+        key: content_type for (_, key), (_, content_type) in client.objects.items()
+    }
+    assert types["t-acme/r1/veh-07/audio/clip.wav"].startswith("audio/")
+    assert types["t-acme/r1/veh-07/camera/frame.svg"] == "image/svg+xml"
+
+
+def test_s3_store_refuses_another_tenants_key_and_reports_missing_files():
+    s3 = S3MediaStore("av-media", "us-east-2", client=FakeS3())
+    with pytest.raises(MediaKeyError):
+        s3.save_bytes("t-beta", "t-acme/r1/veh-07/audio/clip.wav", b"RIFF")
+    with pytest.raises(MediaKeyError):
+        s3.download_url("t-beta", "t-acme/r1/veh-07/audio/clip.wav", 300)
+    with pytest.raises(OSError):
+        s3.read_bytes("t-acme/r1/veh-07/audio/missing.wav")
+
+
+def test_s3_download_link_is_presigned_for_the_buckets_region(monkeypatch):
+    """Signing needs no network, so this uses the real AWS client with made-up keys."""
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "test")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "test")
+    s3 = S3MediaStore("av-media", "us-east-2")
+    url = s3.download_url("t-acme", "t-acme/r1/veh-07/audio/clip.wav", 300)
+    assert url.startswith(
+        "https://av-media.s3.us-east-2.amazonaws.com/t-acme/r1/veh-07/audio/clip.wav?"
+    )
+    assert "X-Amz-Expires=300" in url and "X-Amz-Signature=" in url
+
+
+def test_media_store_is_local_unless_a_bucket_is_configured(tmp_path):
+    assert isinstance(open_media_store(tmp_path, b"key"), LocalMediaStore)
+    local = open_media_store(tmp_path, b"key")
+    local.save_bytes("t-acme", "t-acme/r1/veh-07/audio/clip.wav", b"RIFF")
+    assert local.read_bytes("t-acme/r1/veh-07/audio/clip.wav") == b"RIFF"
+    with pytest.raises(OSError):
+        local.read_bytes("t-acme/r1/veh-07/audio/missing.wav")

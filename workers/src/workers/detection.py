@@ -9,11 +9,10 @@ import asyncio
 import logging
 from collections import Counter
 from datetime import UTC, datetime
-from pathlib import Path
 
 from pymongo.asynchronous.database import AsyncDatabase
 
-from avdata.media import MediaKey, MediaKeyError
+from avdata.media import MediaKey, MediaKeyError, MediaStore
 from avdata.mongo import TenantDocuments
 from workers.audio import AudioError, AudioModel, load_model
 
@@ -36,12 +35,12 @@ class AudioDetector:
     def __init__(
         self,
         mongo_db: AsyncDatabase,
-        media_dir: Path,
+        media_store: MediaStore,
         tenant_ids: list[str],
         model: AudioModel | None = None,
     ) -> None:
         self.mongo_db = mongo_db
-        self.media_dir = media_dir
+        self.media_store = media_store
         self.tenant_ids = tenant_ids
         self.model = model or load_model()
         self.stats: Counter[str] = Counter()
@@ -52,7 +51,7 @@ class AudioDetector:
         for tenant_id in self.tenant_ids:
             docs = TenantDocuments(self.mongo_db, tenant_id)
             for event in await docs.events_awaiting_detection(AUDIO_EVENT):
-                detection = self._classify(tenant_id, event)
+                detection = await self._classify(tenant_id, event)
                 # Recording first means a clip can't raise an alert twice.
                 if not await docs.record_detection(event["event_id"], detection):
                     continue
@@ -61,14 +60,14 @@ class AudioDetector:
                 await self._raise_alert(docs, event, detection)
         return analysed
 
-    def _classify(self, tenant_id: str, event: dict) -> dict:
+    async def _classify(self, tenant_id: str, event: dict) -> dict:
         detection: dict = {
             "model": MODEL_NAME,
             "model_version": self.model.version,
             "analysed_at": datetime.now(UTC),
         }
         try:
-            clip = self._read_clip(tenant_id, event)
+            clip = await asyncio.to_thread(self._read_clip, tenant_id, event)
             label, confidence = self.model.classify(clip)
         except (MediaKeyError, AudioError, OSError) as error:
             logger.warning(
@@ -86,7 +85,7 @@ class AudioDetector:
         parsed = MediaKey.parse(key)
         if (parsed.tenant_id, parsed.vehicle_id) != (tenant_id, event["vehicle_id"]):
             raise MediaKeyError("the clip belongs to another tenant or vehicle")
-        return (self.media_dir / str(parsed)).read_bytes()
+        return self.media_store.read_bytes(str(parsed))
 
     async def _raise_alert(
         self, docs: TenantDocuments, event: dict, detection: dict

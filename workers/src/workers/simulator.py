@@ -16,6 +16,7 @@ from collections import deque
 from datetime import UTC, datetime
 from pathlib import Path
 
+from avdata.media import MediaStore
 from avdata.messages import Envelope
 from workers.queue import MessageQueue
 from workers.seed import DEMO_FLEET, TRAFFIC_FLEET
@@ -149,7 +150,7 @@ class Simulator:
         replay_duplicates: int = 0,
         replay_after_s: float = 15.0,
         traffic: bool = False,
-        media_dir: Path | None = None,
+        media_store: MediaStore | None = None,
     ) -> None:
         self.queue = queue
         self.run_id = run_id
@@ -157,14 +158,15 @@ class Simulator:
         self.stop_after_s = stop_after_s
         self.replay_after_s = replay_after_s
         self.vehicles = build_fleet(traffic)
-        # With a media folder (the local stand-in for S3), vehicles upload sound clips.
-        self.media_dir = media_dir
+        # With a media store (S3, or its local stand-in), vehicles upload sound clips.
+        self.media_store = media_store
+        self._uploaded: set[str] = set()
         self.clips: dict[str, bytes] = (
             {
                 name: (AUDIO_CLIPS_DIR / f"{name}.wav").read_bytes()
                 for name in AUDIO_PLAYLIST
             }
-            if media_dir is not None
+            if media_store is not None
             else {}
         )
         self.recent: deque[dict] = deque(maxlen=replay_duplicates or None)
@@ -235,10 +237,11 @@ class Simulator:
             f"{vehicle.tenant_id}/{self.run_id}/{vehicle.vehicle_id}"
             f"/audio/clip-{digest}.wav"
         )
-        path = self.media_dir / key
-        if not path.exists():
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(clip)
+        if key not in self._uploaded:
+            await asyncio.to_thread(
+                self.media_store.save_bytes, vehicle.tenant_id, key, clip
+            )
+            self._uploaded.add(key)
         await self.send(
             vehicle, "event", {"type": "audio_clip", "evidence": {"audio": key}}
         )

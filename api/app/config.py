@@ -14,6 +14,9 @@ class Settings(BaseSettings):
     # download links stop working when the API restarts.
     media_dir: Path = Path("media")
     media_signing_key: str | None = None
+    # AWS services. Each is optional: unset, the local stand-in is used.
+    aws_region: str | None = None
+    media_bucket: str | None = None  # S3 bucket for media files
     # Sign-in. Without a signing key a random one is used, so everyone signs in
     # again after the API restarts. With auth_required, callers must sign in:
     # the X-Tenant-Id header alone is no longer accepted.

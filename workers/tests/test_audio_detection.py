@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 import numpy as np
 import pytest
 
+from avdata.media import LocalMediaStore
 from avdata.messages import Envelope
 from avdata.mongo import TenantDocuments
 from workers.audio import (
@@ -105,7 +106,8 @@ async def upload(worker, media_dir, name, vehicle="veh-07", seconds=0, key=None)
 
 @pytest.fixture
 def detector(worker, tmp_path):
-    return AudioDetector(worker.mongo_db, tmp_path, ["t-acme", "t-beta"])
+    store = LocalMediaStore(tmp_path, b"test-key")
+    return AudioDetector(worker.mongo_db, store, ["t-acme", "t-beta"])
 
 
 async def open_alerts(worker) -> list[dict]:
@@ -206,7 +208,8 @@ async def test_unreadable_or_foreign_clips_are_marked_and_skipped(
 @pytest.mark.anyio
 async def test_simulated_vehicle_uploads_a_clip_and_reports_it(tmp_path):
     queue = InProcessQueue()
-    simulator = Simulator(queue, run_id="r1", media_dir=tmp_path)
+    store = LocalMediaStore(tmp_path, b"test-key")
+    simulator = Simulator(queue, run_id="r1", media_store=store)
     vehicle = simulator.vehicles[0]
     await simulator.upload_clip(vehicle)
     await simulator.upload_clip(vehicle)
@@ -221,5 +224,5 @@ async def test_simulated_vehicle_uploads_a_clip_and_reports_it(tmp_path):
     assert second["data"]["evidence"]["audio"] != key
 
 
-def test_simulator_uploads_no_clips_without_a_media_folder():
+def test_simulator_uploads_no_clips_without_a_media_store():
     assert Simulator(InProcessQueue(), run_id="r1").clips == {}

@@ -43,9 +43,9 @@ Everything runs on one machine. The AWS services in the team's design are replac
 | In the design | In this repo |
 |---|---|
 | CARLA and the edge agent | Vehicle simulator |
-| AWS IoT Core and SQS | In-process queue |
+| AWS IoT Core and SQS | In-process queue, or Amazon SQS when `QUEUE_URL` is set |
 | DocumentDB | MongoDB 7 |
-| S3 presigned URLs | Signed links to files in `media/` |
+| S3 presigned URLs | Signed links to files in `media/`, or Amazon S3 when `MEDIA_BUCKET` is set |
 | Cognito sign-in | A sign-in page with demo users and signed tokens, or the `X-Tenant-Id` header when signed out |
 
 ## Run it
@@ -97,6 +97,22 @@ Tested on a `t3.small` instance running Ubuntu 26.04 with 20 GiB of storage.
 4. Open `http://<public IPv4 address>:8000`.
 
 `API_HOST=0.0.0.0` makes the API reachable from other machines. `tmux` keeps the demo running after you disconnect: press Ctrl-b then d to detach, and run `tmux attach -t demo` to return. The public address changes each time the instance is stopped and started.
+
+## AWS services
+
+Three AWS services can replace their local stand-ins. Each is switched on by one setting in `.env` and off by leaving it out, so the platform runs the same way with none, some, or all of them.
+
+| Service | Setting | What it does |
+|---|---|---|
+| Amazon S3 | `MEDIA_BUCKET` | Stores sound clips and camera frames. The API hands out presigned links that expire after 5 minutes. |
+| Amazon SQS | `QUEUE_URL` | Carries vehicle messages from the vehicles to the ingest worker, in batches of 10. |
+| Amazon SNS | `ALERT_TOPIC_ARN` | Emails or texts the topic's subscribers once for each new high-severity alert. Without it, the notification is written to the log. |
+
+Also set `AWS_REGION`, and optionally `DASHBOARD_URL` so a notification links to its alert. Credentials come from the EC2 instance's IAM role, never from `.env`. The pipeline logs which services it is using when it starts.
+
+The role needs `s3:GetObject` and `s3:PutObject` on the bucket; `sqs:SendMessage`, `sqs:ReceiveMessage`, `sqs:DeleteMessage`, and `sqs:GetQueueAttributes` on the queue; and `sns:Publish` on the topic.
+
+SQS delivers a message at least once and in no fixed order. That changes nothing here, because the ingest worker stores each message id once and orders data by its timestamp.
 
 ## Audio detection
 
@@ -182,7 +198,7 @@ Things to know:
 - **Real sign-in:** the demo users have no passwords, and signed-out callers can still name any tenant in a header unless `AUTH_REQUIRED` is set. Pages don't yet hide the buttons a role can't use (the API refuses them).
 - **CARLA:** the vehicles are simulated in Python.
 - **Audio from the simulation:** the audio model is real, but the clips vehicles upload are dataset recordings, not sound captured in CARLA. The model is small and knows three hazard sounds.
-- **Managed AWS services:** IoT Core, SQS, S3, Cognito, and DocumentDB are replaced by the local stand-ins above.
+- **Managed AWS services:** S3, SQS, and SNS can be switched on (see [AWS services](#aws-services)). IoT Core, Cognito, and DocumentDB are still replaced by the local stand-ins above.
 - **Command expiry:** a vehicle command that is never acknowledged stays **Sent**.
 - **More of the dashboard design:** model registry/deployment, authenticated roles, preferences, asynchronous exports, and rollup caching remain future integration work. Statistics and service health now use the shared platform directly.
 - **Measurement scope:** first API delivery is recorded when an alert enters the dashboard feed; it is not browser display latency. Health metrics cover recent requests in one API process and reset on restart.
