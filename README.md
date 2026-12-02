@@ -6,220 +6,137 @@ A multi-tenant cloud platform for simulated autonomous vehicles. CMPE 281 (Cloud
 
 ## What it does
 
-Vehicles driven in the CARLA simulator stream telemetry and sensor media to AWS. Workers detect hazards using audio and vision models plus collision rules, and raise alerts. Fleet staff review the evidence and resolve the alerts on a web dashboard. Each fleet (tenant) sees only its own data.
+Simulated vehicles send telemetry, heartbeats, and events. The platform stores them, tracks whether each vehicle is connected, and raises an alert when a vehicle reports a collision. Fleet staff respond from a web page: they send the vehicle a pull-over or slow-down command, then resolve the alert. Each fleet (tenant) sees only its own data.
 
-**Core demo:** a scenario triggers an event → an alert appears on the dashboard → a staff member reviews the evidence and resolves it.
+## Components
 
-## Architecture
-
-```
-CARLA (SJSU HPC) ──► Edge agent ──MQTT──► IoT Core ──► SQS ──► Workers ──► PostgreSQL
-                         │                                      │          DocumentDB
-                         └──── media upload (presigned URL) ──► S3 ◄────────┘
-                                                                 ▲
-React dashboard ──HTTPS──► ALB ──► FastAPI (ECS Fargate) ────────┘
-                (Cognito sign-in)
-```
-
-- **Edge agent:** captures camera, LiDAR, collision, and telemetry data next to CARLA. It buffers everything in SQLite, so nothing is lost while the uplink is down.
-- **Workers:** validate and deduplicate messages, store telemetry, run audio and vision detection, and create alerts.
-- **API:** serves the dashboard and enforces tenant and role access.
-- **Storage:**
-  - PostgreSQL holds tenants, users, vehicles, runs, model versions, and alerts, with row-level security per tenant.
-  - DocumentDB (MongoDB locally) holds telemetry, detections, and run evidence.
-  - S3 holds media.
-
-## Repo layout
-
-| Path | Contents | Owner |
+| Component | Pages | Code |
 |---|---|---|
-| `edge/` | CARLA edge agent | Jose |
-| `api/` | FastAPI service | Aaron |
-| `avdata/` | Shared data-access package, database migrations, and Mongo indexes | Aaron |
-| `workers/` | Queue consumers: ingestion, detection, alerts | Aaron / Ralph |
-| `web/` | React dashboard | Ralph |
-| `infra/` | Terraform | Pradeep |
-| `db/init/` | One-time Postgres setup for local Docker | Aaron |
-| `scripts/` | `demo.sh`, which starts the whole local demo | Aaron |
+| Data and IoT data management | Fleet vehicles (`/`) | `avdata/`, `workers/`, `api/app/routes/vehicles.py`, `commands.py`, `media.py` |
+| IoT Device Manager | `/devices` | `devices.py` in `api/app/routes/`, `avdata/src/avdata/`, and `workers/src/workers/` |
+| Alert tracking | `/alerts`, `/alert-simulator` | `api/app/routes/alerts.py`, `avdata/src/avdata/alerts.py` |
+| System dashboard | Runs separately | `vla_dashboard_andres` branch |
 
-Folders that don't exist yet are created as each part is started.
+## How it works
 
-## Tech stack
+```
+Vehicle simulator ──► queue ──► ingest worker ──► PostgreSQL  (vehicles, devices, commands)
+        ▲                                    └──► MongoDB     (telemetry, events, alerts)
+        │                                              ▲
+        └────────── commands ◄── FastAPI ──────────────┘
+                                    ▲
+                              browser pages
+```
 
-| Area | Choice |
+1. **Simulator:** 4 vehicles (`t-acme`: veh-07, veh-09, veh-12; `t-beta`: veh-01) send telemetry twice a second, a heartbeat every 10 s, and a scripted collision event every 45 s.
+2. **Ingest worker:** checks each message and stores it exactly once, using its message id. Telemetry and events go to MongoDB; heartbeats update PostgreSQL.
+3. **Alerts:** a collision event raises an alert. A vehicle has at most one open alert of each type.
+4. **API:** every query is limited to the caller's tenant, by PostgreSQL row-level security and a tenant-scoped MongoDB wrapper.
+5. **Commands:** staff send a command from the alert. The vehicle acknowledges it about 2 s later and holds the lower speed for 25 s.
+
+**Connectivity:** Online ≤30 s since the last heartbeat, Stale 30–90 s, Offline >90 s or after a disconnect, Never connected before the first heartbeat, Suspended if the tenant is suspended.
+
+Everything runs on one machine. The AWS services in the team's design are replaced by local stand-ins:
+
+| In the design | In this repo |
 |---|---|
-| API and workers | Python, FastAPI, ECS Fargate |
-| Databases | PostgreSQL (RDS), DocumentDB (MongoDB locally) |
-| Media | S3 with short-lived presigned URLs |
-| Messaging | AWS IoT Core (MQTT), SQS |
-| Auth | Cognito |
-| Frontend | React |
-| Infrastructure | Terraform |
+| CARLA and the edge agent | Vehicle simulator |
+| AWS IoT Core and SQS | In-process queue |
+| DocumentDB | MongoDB 7 |
+| S3 presigned URLs | Signed links to files in `media/` |
+| Cognito sign-in | `X-Tenant-Id` header (plus `X-User-Role` on device routes) |
 
-## Status
+## Run it
 
-Everything runs locally for now. AWS comes after permissions and budget are confirmed.
-
-The Data and IoT Management component works end to end on one machine:
-- **Simulator:** 4 simulated vehicles (`t-acme`: veh-07, veh-09, veh-12; `t-beta`: veh-01) send telemetry at 2 Hz, a heartbeat every 10 s, and a scripted collision event every 45 s.
-- **Ingest worker:** stores each message exactly once. Telemetry goes to MongoDB in per-minute buckets, events to the MongoDB `events` collection, and heartbeats to Postgres.
-- **API:** `GET /api/v1/vehicles` returns each vehicle's connectivity status; `GET /api/v1/telemetry` and `GET /api/v1/events` return its data. `POST /internal/v1/vehicles/{id}/commands` sends a pull-over or slow-down command, and `GET /api/v1/media/download-url` gives a 5-minute signed link to a media file. All are scoped to the caller's tenant by Postgres row-level security and a tenant-scoped MongoDB wrapper.
-- **Dashboard:** a page at `/` with a tenant picker, a vehicle table with live status, a speed chart, recent events, and a **Send pull-over** button.
-
-## Running the demo
-
-Prerequisites are the same as in [Local development](#local-development).
+You need [Docker](https://docs.docker.com/engine/install/) with Compose and [uv](https://docs.astral.sh/uv/getting-started/installation/). uv installs the right Python version (3.13) by itself.
 
 ```bash
-make demo                                   # or: ./scripts/demo.sh
+make demo
 ```
 
-This starts the databases, applies migrations and indexes, seeds the demo tenants, then runs the API and the simulator with the ingest worker. Open **http://localhost:8000**. Ctrl-C stops the simulator and API; the vehicles send a disconnect and show **Offline**.
+This starts the databases, applies migrations and indexes, seeds the demo tenants, then runs the API, the simulator, and the ingest worker. Open **http://localhost:8000**. Ctrl-C stops everything; the vehicles send a disconnect and show **Offline**.
 
-On a server such as EC2, run `API_HOST=0.0.0.0 make demo` so the dashboard is reachable from other machines, and open the server's address on port 8000. Sign-in is still a stub, so restrict the port to the people who need it.
-
-Things to show:
+Things to try:
 
 | Show | How |
 |---|---|
-| Live status, speed chart, events | Click a vehicle row. The page refreshes every 2 seconds. veh-07 reports its first collision after about 8 s. |
-| Vehicle command | Select a vehicle and click **Send pull-over**. The command shows **Sent**, then **Acked** about 2 s later, and the speed chart drops to 0 for 25 s. A vehicle that is Offline or Never connected gets a 409 and nothing is sent. |
-| Media link | `curl -H "X-Tenant-Id: t-acme" "localhost:8000/api/v1/media/download-url?key=t-acme/run-demo/veh-07/camera/frame-0001.svg"`, then open `localhost:8000` + the returned `url`. As `t-beta`, the same key returns 404; an edited link returns 403. |
-| Tenant isolation | Switch the tenant picker to `t-beta`: only veh-01 is visible. `curl -H "X-Tenant-Id: t-beta" "localhost:8000/api/v1/telemetry?vehicle_id=veh-07"` returns 404. |
-| Lost connection | `make demo ARGS="--stop veh-09"`. veh-09 stops sending after 20 s, shows **Stale** 30 s later, and **Offline** after 90 s. |
-| Duplicates stored once | `make demo ARGS="--replay-duplicates 20"`. After 15 s the simulator resends its last 20 messages; the worker's log shows `'duplicate': 20` and nothing extra is stored. |
+| Live status and telemetry | On the fleet page, click a vehicle row. The page refreshes every 2 seconds. |
+| Alert to resolution | Open **Alert Management** and select a collision alert. Click **Send pull-over**: the command shows **Sent**, then **Acked**. Then click **Resolve**. |
+| Manual alert | Open **Alert Simulator**, pick a vehicle and alert type, and click **Generate Alert**. |
+| Sensors | Open **IoT Device Manager**, select a vehicle and a sensor, change a setting, and run diagnostics. |
+| Tenant isolation | Switch the tenant picker to `t-beta`: only veh-01 is visible. |
+| Lost connection | `make demo ARGS="--stop veh-09"`. veh-09 goes silent after 20 s, then shows **Stale**, then **Offline**. |
+| Duplicates stored once | `make demo ARGS="--replay-duplicates 20"`. The worker's log shows `'duplicate': 20`. |
 | Tests | `make test` |
 
-You can link straight to a vehicle with `http://localhost:8000/?tenant=t-acme&vehicle=veh-07`.
+## Deploy on EC2
 
-Connectivity rules: **Online** ≤30 s since the last heartbeat, **Stale** 30–90 s, **Offline** >90 s or after a disconnect, **Never connected** before the first heartbeat, **Suspended** if the tenant is suspended.
+Tested on a `t3.small` instance running Ubuntu 26.04 with 20 GiB of storage.
 
-## Planned (not built yet)
+1. In the instance's security group, allow TCP ports 22 and 8000 from your own IPv4 address only. Sign-in is a stub, so the security group is the only access control.
+2. Connect over SSH and install the tools:
+   ```bash
+   sudo apt-get update && sudo apt-get install -y docker.io docker-compose-v2 git make curl tmux
+   sudo usermod -aG docker $USER
+   curl -LsSf https://astral.sh/uv/install.sh | sh
+   exit
+   ```
+3. Connect again, so the Docker permission takes effect, then start the demo:
+   ```bash
+   git clone https://github.com/aaronyalong/AV-Cloud-Platform.git
+   cd AV-Cloud-Platform
+   tmux new -s demo
+   API_HOST=0.0.0.0 make demo
+   ```
+4. Open `http://<public IPv4 address>:8000`.
 
-Skipped for the local demo, on purpose:
-- **Real auth:** the tenant comes from an `X-Tenant-Id` header. Planned: Cognito, with the tenant and role read from the verified token.
-- **AWS IoT Core and SQS:** the simulator and worker share an in-process queue behind a `MessageQueue` interface. Planned: MQTT to IoT Core, with an IoT rule that forwards to SQS and a dead-letter queue for failed messages.
-- **S3:** media links are signed and served locally from `media/` (keys `tenant/run/vehicle/type/file`) by a `MediaStore` stand-in. Planned: S3 presigned URLs behind the same interface.
-- **Command delivery and expiry:** commands reach the simulator through a local poller that stands in for IoT Core publishing to the vehicle's topic. Unanswered commands stay **Sent**; marking them **Expired** is planned.
-- **Internal API protection:** `/internal/v1` is called by the dashboard here, standing in for the alert component. Planned: reachable only from inside the VPC.
-- **Deployment:** ECS Fargate, RDS, and DocumentDB, via Terraform.
+`API_HOST=0.0.0.0` makes the API reachable from other machines. `tmux` keeps the demo running after you disconnect: press Ctrl-b then d to detach, and run `tmux attach -t demo` to return. The public address changes each time the instance is stopped and started.
 
-## Local development
+## API
 
-You need [Docker](https://docs.docker.com/engine/install/) with Compose, and [uv](https://docs.astral.sh/uv/getting-started/installation/). uv installs the right Python version (3.13) by itself.
+All routes need an `X-Tenant-Id` header. Full details are at `/docs` while the API is running.
 
-From the repo root:
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/v1/vehicles` | Vehicles with connectivity status and open alert count |
+| GET | `/api/v1/telemetry` | A vehicle's telemetry |
+| GET | `/api/v1/events` | A vehicle's events |
+| GET | `/api/v1/media/download-url` | A 5-minute signed link to a media file |
+| GET, POST | `/api/v1/alerts` | List or create alerts |
+| GET, PATCH | `/api/v1/alerts/{alert_id}` | Read an alert or change its status |
+| GET, POST | `/internal/v1/vehicles/{vehicle_id}/commands` | List or send pull-over and slow-down commands. Sending returns 409 if the vehicle is offline. |
+| GET, POST | `/api/v1/vehicles/{vehicle_id}/devices` | List or register sensors |
+| PUT | `/api/v1/vehicles/{vehicle_id}/config` | Change a sensor's settings |
+| GET | `/api/v1/vehicles/{vehicle_id}/connectivity` | Sensor connectivity |
+| GET, POST | `/api/v1/vehicles/{vehicle_id}/commands` | List or send sensor maintenance commands |
+
+The device routes also need `X-User-Role: staff` or `owner`. `owner` is read-only.
+
+## Development
 
 ```bash
 cp .env.example .env                                  # local-only passwords and URLs
-docker compose up -d --wait                           # Postgres 16 and MongoDB 7
-uv sync                                               # Python dependencies
-uv run --env-file .env alembic upgrade head           # Postgres tables and security policies
+docker compose up -d --wait                           # PostgreSQL 16 and MongoDB 7
+uv sync --all-packages                                # Python dependencies
+uv run --env-file .env alembic upgrade head           # tables and security policies
 uv run --env-file .env python -m avdata.mongo         # MongoDB indexes
-uv run --env-file .env pytest                         # all tests should pass
+make test                                             # all tests should pass
 uv run --env-file .env uvicorn app.main:app --reload  # API on http://localhost:8000
 ```
 
-Then check http://localhost:8000/health/ready. It should say `ok` for both databases. Interactive API docs are at http://localhost:8000/docs.
+Things to know:
 
-Every Python command takes `--env-file .env`, because that's where the database URLs come from.
+- **Tenant isolation:** the API connects to PostgreSQL as `av_app`, which sees only the rows of the tenant set on the current transaction. Set the tenant with `avdata.postgres.tenant_transaction`. Never connect the app as the `postgres` superuser, because superusers skip row-level security.
+- **Schema changes are migrations.** Add a file under `avdata/migrations/versions/`. Every table with a `tenant_id` column needs row-level security; a test fails if it's missing.
+- **Tests use separate databases** named `av_test`, rebuilt on every run, so they never touch your demo data.
+- **Resetting:** `docker compose down -v` deletes all local data. You need it after changing passwords in `.env`.
+- **Port conflicts:** if 5432 or 27017 is taken, change `POSTGRES_PORT` or `MONGO_PORT` in `.env`, and update the matching URLs in the same file.
 
-### Things to know
+## Not built yet
 
-- **The app can't bypass tenant isolation.** The API connects to Postgres as `av_app`. Row-level security means that role only sees rows for the tenant set on the current transaction, and it sees nothing if no tenant is set. Set the tenant with `avdata.postgres.tenant_transaction`. Never connect the app as the `postgres` superuser, because superusers skip row-level security.
-- **Schema changes are migrations.** Add a file under `avdata/migrations/versions/` and run `alembic upgrade head`. Every new table with a `tenant_id` column needs row-level security; a test fails if it's missing.
-- **Tests use separate databases.** They use `av_test` in both Postgres and Mongo, and rebuild it on every run, so they never touch your dev data.
-- **Resetting:** `docker compose down -v` deletes all local data. You need it after changing passwords in `.env`, because the database roles are only created when the Postgres volume is first set up. Then run the setup commands again.
-- **Port conflicts:** if 5432 or 27017 is already taken, change `POSTGRES_PORT` or `MONGO_PORT` in `.env`, and update the matching URLs in the same file.
-
-## Design documents
-
-The system design (Deliverable 1) and the Deliverable 2 requirements aren't stored in this repo. Ask the team for the latest copy.
-
-
-## IoT Device Manager local component
-
-Open **http://localhost:8000/devices**, or follow **IoT Device Manager** from
-the fleet dashboard. Start it with `make demo` in the repo root. The demo script
-sets the workspace import paths, so no manual `PYTHONPATH` export is needed.
-
-The existing `iot_device` table remains the vehicle gateway used by fleet status.
-Migration `0003` adds a separate many-sensors-per-vehicle inventory and persistent
-maintenance history, both with forced tenant row-level security. The seed adds
-one simulated microphone, camera, LiDAR, and GNSS sensor per demo vehicle.
-
-The console supports:
-- Sensor registration and inventory; IDs are unique within a tenant.
-- Validated microphone gain, sampling rate, beamforming, noise suppression,
-  camera resolution, and preferred network. Configuration writes merge into
-  desired state and increment a version; the local agent reports the matching
-  version separately. Offline devices keep changes pending until reconnect.
-- Connectivity, signal, packet loss, upload queue, storage, and uptime. Device
-  health becomes Degraded after more than 30 seconds without a heartbeat, a
-  fault, or signal below -85 dBm; Offline after more than 90 seconds or a gateway
-  disconnect. This preserves the original fleet dashboard status rules.
-- Simulated diagnostics, microphone tests, restarts, and firmware deployments.
-  Commands progress from Sent to Running to Completed, or Expired after 60
-  seconds without completion. History and simulated firmware versions persist.
-- Authenticated Wi-Fi preference above -70 dBm, cellular fallback, and buffering
-  recommendations for poor/no connectivity. Microphones use at least 44.1 kHz
-  during the simulator's collision emergency window. The audio policy reduces
-  gain by 6 dB when clipping exceeds two seconds without overwriting desired gain.
-
-### Local device API
-
-All routes below require `X-Tenant-Id` and `X-User-Role: staff` or `owner`.
-`owner` is read-only; `staff` can register, configure, and send commands.
-These are caller-controlled **demo headers**, not production authentication.
-Owner mode currently sees tenant inventory; vehicle ownership checks, Cognito
-claims, device certificates, and mTLS are still required for a deployed service.
-Existing vehicle endpoints keep their current authentication behavior.
-
-| Method | Endpoint | Purpose |
-|---|---|---|
-| GET | `/api/v1/vehicles/{vehicle_id}/devices` | Sensor inventory, health, desired/reported configuration |
-| POST | `/api/v1/vehicles/{vehicle_id}/devices` | Register a simulated sensor |
-| PUT | `/api/v1/vehicles/{vehicle_id}/config?device_id={device_id}` | Merge validated desired settings |
-| GET | `/api/v1/vehicles/{vehicle_id}/connectivity` | Connectivity and thresholds |
-| POST | `/api/v1/vehicles/{vehicle_id}/commands` | Enqueue sensor maintenance |
-| GET | `/api/v1/vehicles/{vehicle_id}/commands` | Command and deployment history |
-
-Registration example: `{"device_id":"rear-mic","device_type":"microphone","model":"Simulated rear microphone"}`.
-Configuration example: `{"sample_rate_hz":44100,"gain_db":12.0,"noise_suppression":true}`.
-Command example: `{"device_id":"rear-mic","command":"diagnostics"}`.
-Firmware example: `{"device_id":"rear-mic","command":"firmware_update","firmware_version":"demo-1.1.0"}`.
-
-### Demo walkthrough
-
-1. Run `make demo`, open `/devices`, and select `veh-07` and its microphone.
-2. Change gain or sample rate, save, and watch desired and reported versions
-   converge. Change the network preference to cellular and check the network card.
-3. Run a microphone test or diagnostics; expand its history result. Simulate a
-   firmware update to `demo-1.1.0` and check the inventory version after completion.
-4. Register another sensor and wait for its first simulated heartbeat.
-5. Switch to Owner to verify read-only controls. Switch tenants to see only that
-   fleet. IDs from other tenants return 404 from vehicle-scoped APIs.
-6. Restart with `make demo ARGS="--stop veh-09"`. After it stops sending, sensors
-   become Degraded and then Offline; config stays pending and new commands fail
-   with 409. Its last reported network values remain visible as historical data.
-
-### Integration boundaries
-
-The sensor agent in `workers.devices` runs beside the existing simulator and
-uses PostgreSQL as the local desired/reported state and command outbox. It only
-acknowledges sensors belonging to vehicles currently running in that simulator.
-There is no live MQTT broker, AWS Thing Shadow, certificate provisioning,
-hardware telemetry, audio processing, local media buffer, or firmware flashing
-in this component. Network counters and microphone test results are simulated;
-clipping/no-link decisions are covered by policy tests rather than real hardware.
-The proposed `sv/{vehicle_id}/...` topic transport must derive tenant/vehicle
-identity from verified certificates before invoking the same storage operations.
-Real firmware delivery additionally needs signed artifacts, rollback, and edge
-acknowledgments. Retirement and provisioning lifecycle endpoints in the state
-diagram remain future work; local registration creates a simulated inventory row.
-
-Tests use the separate `av_test` databases:
-
-```bash
-PYTHONPATH="$PWD/avdata/src:$PWD/api:$PWD/workers/src" uv run --env-file .env pytest -q
-```
+- **Real sign-in:** the tenant and role come from request headers that the caller controls.
+- **CARLA:** the vehicles are simulated in Python.
+- **Sound-based detection:** alerts come from vehicle events or the alert simulator, not from an audio model.
+- **Managed AWS services:** IoT Core, SQS, S3, Cognito, and DocumentDB are replaced by the local stand-ins above.
+- **Command expiry:** a vehicle command that is never acknowledged stays **Sent**.
+- **Dashboard integration:** the system dashboard component uses its own back end and data.
