@@ -55,12 +55,19 @@ STATIC_DIR = Path(__file__).parent / "static"
 INDEX_HTML = STATIC_DIR / "index.html"
 ALERTS_HTML = STATIC_DIR / "alerts.html"
 ALERT_SIMULATOR_HTML = STATIC_DIR / "alert-simulator.html"
+DASHBOARD_HTML = STATIC_DIR / "dashboard.html"
 
 
 @app.get("/", include_in_schema=False)
 async def index() -> FileResponse:
     """The fleet dashboard: one static page that calls the API."""
     return FileResponse(INDEX_HTML)
+
+
+@app.get("/dashboard", include_in_schema=False)
+async def dashboard_page() -> FileResponse:
+    """The system dashboard: status tiles, the fleet map, and the live alert feed."""
+    return FileResponse(DASHBOARD_HTML)
 
 
 @app.get("/alerts", include_in_schema=False)

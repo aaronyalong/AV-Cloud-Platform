@@ -12,10 +12,10 @@ Simulated vehicles send telemetry, heartbeats, and events. The platform stores t
 
 | Component | Pages | Code |
 |---|---|---|
-| Data and IoT data management | Fleet vehicles (`/`) | `avdata/`, `workers/`, `api/app/routes/vehicles.py`, `commands.py`, `media.py` |
+| Data and IoT data management | Vehicles (`/`) | `avdata/`, `workers/`, `api/app/routes/vehicles.py`, `commands.py`, `media.py` |
 | IoT Device Manager | `/devices` | `devices.py` in `api/app/routes/`, `avdata/src/avdata/`, and `workers/src/workers/` |
 | Alert tracking | `/alerts`, `/alert-simulator` | `api/app/routes/alerts.py`, `avdata/src/avdata/alerts.py` |
-| System dashboard | Runs separately | `vla_dashboard_andres` branch |
+| System dashboard | `/dashboard` | `api/app/routes/dashboard.py`, `api/app/static/dashboard.html`. The design comes from the `vla_dashboard_andres` branch, which also holds the original standalone version. |
 
 ## How it works
 
@@ -60,7 +60,8 @@ Things to try:
 
 | Show | How |
 |---|---|
-| Live status and telemetry | On the fleet page, click a vehicle row. The page refreshes every 2 seconds. |
+| Fleet overview | Open **Dashboard**: status tiles, the fleet map, and the live alert feed. Click a vehicle on the map for its details. |
+| Live status and telemetry | On the **Vehicles** page, click a vehicle row. The page refreshes every 2 seconds. |
 | Alert to resolution | Open **Alert Management** and select a collision alert. Click **Send pull-over**: the command shows **Sent**, then **Acked**. Then click **Resolve**. |
 | Manual alert | Open **Alert Simulator**, pick a vehicle and alert type, and click **Generate Alert**. |
 | Sensors | Open **IoT Device Manager**, select a vehicle and a sensor, change a setting, and run diagnostics. |
@@ -98,6 +99,8 @@ All routes need an `X-Tenant-Id` header. Full details are at `/docs` while the A
 
 | Method | Path | Purpose |
 |---|---|---|
+| GET | `/api/v1/dashboard/summary` | Status tiles and the newest open alerts |
+| GET | `/api/v1/dashboard/map` | Each vehicle's last position, connectivity, and worst open alert |
 | GET | `/api/v1/vehicles` | Vehicles with connectivity status and open alert count |
 | GET | `/api/v1/telemetry` | A vehicle's telemetry |
 | GET | `/api/v1/events` | A vehicle's events |
@@ -139,4 +142,4 @@ Things to know:
 - **Sound-based detection:** alerts come from vehicle events or the alert simulator, not from an audio model.
 - **Managed AWS services:** IoT Core, SQS, S3, Cognito, and DocumentDB are replaced by the local stand-ins above.
 - **Command expiry:** a vehicle command that is never acknowledged stays **Sent**.
-- **Dashboard integration:** the system dashboard component uses its own back end and data.
+- **More of the dashboard design:** the statistics, model registry, and role-based sign-in on the `vla_dashboard_andres` branch are not carried over yet.

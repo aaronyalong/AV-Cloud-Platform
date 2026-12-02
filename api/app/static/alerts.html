@@ -101,7 +101,8 @@
     <div class="sub">AV Cloud Platform · Alert Tracking &amp; Monitoring</div>
   </div>
   <nav class="nav" aria-label="Primary">
-    <a href="/" id="dash-link">Dashboard</a>
+    <a href="/dashboard" id="overview-link">Dashboard</a>
+    <a href="/" id="dash-link">Vehicles</a>
     <a href="/alerts" class="active" id="alerts-link">Alert Management</a>
     <a href="/alert-simulator" id="sim-link">Alert Simulator</a>
   </nav>
@@ -511,6 +512,7 @@ async function refresh() {
 
 function syncNavLinks() {
   const q = `?tenant=${encodeURIComponent(state.tenant)}`;
+  $("overview-link").href = `/dashboard${q}`;
   $("dash-link").href = `/${q}`;
   $("alerts-link").href = `/alerts${q}`;
   $("sim-link").href = `/alert-simulator${q}`;

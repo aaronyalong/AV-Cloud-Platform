@@ -181,6 +181,17 @@ class TenantDocuments:
         samples.sort(key=lambda s: s["ts"])
         return samples
 
+    async def latest_sample(self, vehicle_id: str) -> dict | None:
+        """The last sample stored in the vehicle's newest bucket, or None."""
+        bucket = await self._db[TELEMETRY].find_one(
+            {"tenant_id": self.tenant_id, "vehicle_id": vehicle_id},
+            {"samples": {"$slice": -1}, "msg_ids": 0},
+            sort=[("bucket_start", DESCENDING)],
+        )
+        if not bucket or not bucket.get("samples"):
+            return None
+        return bucket["samples"][0]
+
     async def add_event(self, envelope: Envelope) -> bool:
         """Store one event. False if msg_id was seen before (same _id)."""
         self._own(envelope)

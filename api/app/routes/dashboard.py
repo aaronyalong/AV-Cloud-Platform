@@ -1,4 +1,5 @@
-"""Fleet overview for the system dashboard: status tiles and the open-alert feed.
+"""Fleet overview for the system dashboard: status tiles, the open-alert feed,
+and the fleet map.
 
 The tiles and their colour thresholds follow the system dashboard design on
 the vla_dashboard_andres branch.
@@ -26,6 +27,7 @@ OPEN_ALERT_LIMIT = 500
 RESPONDED = {ALERT_STATUS_ACKNOWLEDGED, "DISPATCHED"}
 # A high-severity alert left unacknowledged this long turns its tile critical.
 UNACKNOWLEDGED_CRITICAL_AFTER_S = 60
+SEVERITY_RANK = {"low": 1, "medium": 2, "high": 3}
 
 
 @router.get("/summary")
@@ -43,6 +45,45 @@ async def summary(request: Request, tenant_id: Tenant) -> dict:
         "tiles": build_tiles(as_of, vehicles, open_alerts, closed_alerts),
         "recent_alerts": open_alerts[:FEED_LIMIT],
     }
+
+
+@router.get("/map")
+async def fleet_map(request: Request, tenant_id: Tenant) -> dict:
+    """Each vehicle's last known position, connectivity, and worst open alert."""
+    async with tenant_transaction(request.app.state.engine, tenant_id) as conn:
+        as_of, vehicles = await vehicles_with_status(conn)
+    docs = TenantDocuments(request.app.state.mongo_db, tenant_id)
+    worst = worst_open_severity(
+        await docs.alerts(active_only=True, limit=OPEN_ALERT_LIMIT)
+    )
+    markers = []
+    for vehicle in vehicles:
+        sample = await docs.latest_sample(vehicle["vehicle_id"]) or {}
+        markers.append(
+            {
+                "vehicle_id": vehicle["vehicle_id"],
+                "name": vehicle["name"],
+                "status": vehicle["status"],
+                "last_heartbeat_at": vehicle["last_heartbeat_at"],
+                "x": sample.get("x"),
+                "y": sample.get("y"),
+                "speed_kmh": sample.get("speed_kmh"),
+                "heading_deg": sample.get("heading_deg"),
+                "position_at": sample.get("ts"),
+                "open_severity": worst.get(vehicle["vehicle_id"]),
+            }
+        )
+    return {"tenant_id": tenant_id, "as_of": as_of, "vehicles": markers}
+
+
+def worst_open_severity(open_alerts: list[dict]) -> dict[str, str]:
+    """The highest severity among each vehicle's open alerts."""
+    worst: dict[str, str] = {}
+    for alert in open_alerts:
+        current = worst.get(alert["vehicle_id"])
+        if SEVERITY_RANK[alert["severity"]] > SEVERITY_RANK.get(current, 0):
+            worst[alert["vehicle_id"]] = alert["severity"]
+    return worst
 
 
 def build_tiles(
@@ -94,7 +135,7 @@ def build_tiles(
             "key": "high_unacknowledged",
             "label": "High severity, unacknowledged",
             "value": len(waiting),
-            "detail": f"oldest {oldest_s} s" if waiting else "none waiting",
+            "detail": f"oldest {age_text(oldest_s)}" if waiting else "none waiting",
             "level": unacknowledged_level(len(waiting), oldest_s),
         },
         {
@@ -106,6 +147,14 @@ def build_tiles(
             "level": "neutral",
         },
     ]
+
+
+def age_text(seconds: int) -> str:
+    """A short age such as 45 s, 12 min, 4 h, or 2 d."""
+    for size, unit in ((86400, "d"), (3600, "h"), (60, "min")):
+        if seconds >= size:
+            return f"{round(seconds / size)} {unit}"
+    return f"{seconds} s"
 
 
 def online_level(online: int, total: int) -> str:

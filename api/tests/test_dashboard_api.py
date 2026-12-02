@@ -1,17 +1,18 @@
-"""Dashboard summary: status tiles and the open-alert feed."""
+"""Dashboard summary and map: status tiles, the open-alert feed, vehicle positions."""
 
 from datetime import UTC, datetime, timedelta
 
 import anyio
 import pytest
 
-from app.routes.dashboard import online_level, unacknowledged_level
+from app.routes.dashboard import age_text, online_level, unacknowledged_level
 from avdata import mongo as avmongo
 from avdata.mongo import ALERTS, TenantDocuments
 
 ACME = {"X-Tenant-Id": "t-acme"}
 BETA = {"X-Tenant-Id": "t-beta"}
 SUMMARY = "/api/v1/dashboard/summary"
+MAP = "/api/v1/dashboard/map"
 
 
 @pytest.fixture(autouse=True)
@@ -115,7 +116,7 @@ def test_high_alert_left_unacknowledged_turns_critical(client, mongo_url):
     tile = tiles(client)["high_unacknowledged"]
     assert tile["value"] == 1
     assert tile["level"] == "critical"
-    assert 295 <= int(tile["detail"].split()[1]) <= 310
+    assert tile["detail"] == "oldest 5 min"
 
 
 def test_feed_lists_open_alerts_newest_first(client):
@@ -138,6 +139,64 @@ def test_summary_only_counts_the_callers_tenant(client):
     assert beta["open_alerts"]["detail"] == "0 raised in the last 24 h"
 
 
+def markers(client, headers=ACME) -> dict[str, dict]:
+    response = client.get(MAP, headers=headers)
+    assert response.status_code == 200
+    return {v["vehicle_id"]: v for v in response.json()["vehicles"]}
+
+
+def test_map_requires_tenant_header(client):
+    assert client.get(MAP).status_code == 401
+
+
+def test_map_shows_each_vehicles_latest_position_and_status(client, recent):
+    fleet = markers(client)
+    assert list(fleet) == ["veh-07", "veh-09", "veh-12"]
+
+    # The seeded telemetry for veh-07 ends 9 s after `recent`, at 9 km/h.
+    van = fleet["veh-07"]
+    assert (van["x"], van["y"], van["speed_kmh"]) == (1.0, 2.0, 9.0)
+    assert datetime.fromisoformat(van["position_at"]) == recent + timedelta(seconds=9)
+    assert van["status"] == "ONLINE"
+
+    # A vehicle that has sent no telemetry is listed without a position.
+    shuttle = fleet["veh-12"]
+    assert (shuttle["x"], shuttle["y"], shuttle["position_at"]) == (None, None, None)
+    assert shuttle["status"] == "NEVER_CONNECTED"
+
+
+def test_map_marks_each_vehicle_with_its_worst_open_alert(client):
+    raise_alert(client, "veh-07", "medium")
+    high = raise_alert(client, "veh-07", "high")
+    raise_alert(client, "veh-09", "low")
+    fleet = markers(client)
+    assert fleet["veh-07"]["open_severity"] == "high"
+    assert fleet["veh-09"]["open_severity"] == "low"
+    assert fleet["veh-12"]["open_severity"] is None
+
+    set_status(client, high, "RESOLVED")
+    assert markers(client)["veh-07"]["open_severity"] == "medium"
+
+
+def test_map_only_shows_the_callers_tenant(client):
+    raise_alert(client, "veh-07", "high")
+    fleet = markers(client, BETA)
+    assert list(fleet) == ["veh-01"]
+    assert fleet["veh-01"]["open_severity"] is None
+    assert fleet["veh-01"]["x"] is None
+
+
+def test_dashboard_page_is_served_and_linked_from_the_other_pages(client):
+    page = client.get("/dashboard")
+    assert page.status_code == 200
+    assert page.headers["content-type"].startswith("text/html")
+    assert "Fleet dashboard" in page.text
+    assert SUMMARY in page.text
+    assert MAP in page.text
+    for path in ("/", "/alerts", "/alert-simulator", "/devices"):
+        assert 'href="/dashboard"' in client.get(path).text
+
+
 def test_online_level_thresholds():
     assert online_level(0, 0) == "neutral"
     assert online_level(19, 20) == "good"
@@ -149,3 +208,11 @@ def test_unacknowledged_level_thresholds():
     assert unacknowledged_level(0, 0) == "good"
     assert unacknowledged_level(1, 60) == "warning"
     assert unacknowledged_level(1, 61) == "critical"
+
+
+def test_age_text_picks_a_readable_unit():
+    assert age_text(0) == "0 s"
+    assert age_text(59) == "59 s"
+    assert age_text(60) == "1 min"
+    assert age_text(15756) == "4 h"
+    assert age_text(200000) == "2 d"
