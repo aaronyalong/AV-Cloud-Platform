@@ -133,7 +133,7 @@ export default function Statistics() {
         <h4>Detections by model version</h4>
         <table>
           <thead><tr><th>Model</th><th>Version</th><th>Alerts</th><th>False alarms</th><th>Avg confidence</th></tr></thead>
-          <tbody>{(dq.data?.by_model || []).map((m) => <tr key={m.model_name + m.model_version}><td>{m.model_name}</td><td>v{m.model_version}</td><td>{m.alerts}</td><td>{m.false_alarms}</td><td>{m.avg_conf}</td></tr>)}</tbody>
+          <tbody>{(dq.data?.by_model || []).map((m) => <tr key={m.model_name + m.model_version}><td>{m.model_name || 'team platform'}</td><td>{m.model_version ? `v${m.model_version}` : '—'}</td><td>{m.alerts}</td><td>{m.false_alarms}</td><td>{m.avg_conf}</td></tr>)}</tbody>
         </table>
       </div>
     </>

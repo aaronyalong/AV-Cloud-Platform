@@ -2,6 +2,9 @@
 export const TYPE_COLORS = { // fixed categorical order, color follows the alert type (never its rank)
   collision: '#2a78d6', pedestrian: '#eb6834', emergency_siren: '#1baf7a',
   stopped_vehicle: '#eda100', red_light: '#e87ba4', horn: '#008300',
+  // types that arrive from the team platform through simulator/team_bridge.py
+  harsh_braking: '#8a5cd1', glass_break: '#5b6b7d', vehicle_alarm: '#b5452f', vehicle_disconnected: '#9aa5b1',
+  low_tire_pressure: '#3fa7b5', low_battery: '#c49a2c', low_fuel: '#7a8f3a',
 }
 export const SEV_COLORS = { critical: '#d03b3b', high: '#ec835a', medium: '#fab219', low: '#6b7a8c' }
 export const label = (s) => (s || '').replace(/_/g, ' ')

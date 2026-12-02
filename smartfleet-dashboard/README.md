@@ -31,14 +31,25 @@ python api_unit_demo.py                          # component unit demo: expect 3
 
 Sign in on the local page with any demo user (for example Jordan Rivera, fleet operator).
 
+### Show the team's vehicles and alerts (team bridge)
+
+Start the team platform first (`make demo` in the repository root, API on port 8000), then:
+
+```bash
+cd smartfleet-dashboard/simulator && source .venv/bin/activate
+python team_bridge.py --write-back
+```
+
+Every 2 s the bridge reads the team API (vehicles, latest telemetry, alerts for `t-acme` and `t-beta`) and sends them to the dashboard. Sign in as **Team operator (t-acme)** to see veh-07, veh-09 and veh-12 and their collision alerts. With `--write-back`, acknowledging, resolving or marking a false alarm on the dashboard also updates the alert on the team's `/alerts` page; a status changed on the team page moves the dashboard alert forward. Without the flag the bridge only reads. It changes no team code.
+
 ## What it covers
 
 Fleet dashboard, alerts workspace (evidence, acknowledge, assign, dispatch, resolve), statistics, system health, and model management (register, deploy, roll back). Six roles, two tenants, PostgreSQL row-level security.
 
 ## Integration status
 
-- **Data:** the dashboard uses its own simulated fleet (tenants t01/t02, vehicles v01-v12, w01-w06), not the team's vehicles (t-acme, t-beta). There is no adapter yet.
-- **Alerts:** the team stores alerts in MongoDB (`avdata`); the dashboard stores its own in PostgreSQL.
+- **Data:** the dashboard has its own simulated fleet (tenants t01/t02, vehicles v01-v12, w01-w06). `simulator/team_bridge.py` adds the team's vehicles (t-acme, t-beta) through the team's public API.
+- **Alerts:** the team stores alerts in MongoDB (`avdata`), which stays the source for team alerts. The dashboard keeps a copy in PostgreSQL, linked by `evidence.team_alert_id`, so its workflow, history and statistics work unchanged.
 - **Sign-in:** the dashboard uses JWT roles (dev tokens locally); the team uses the `X-Tenant-Id` header.
 - **CARLA:** not used. `carla_sim.py` is a Python stand-in; its `--carla HOST` option is untested.
 - **AWS:** `infra/` holds an AWS CDK stack that has not been deployed. The team currently deploys to a single EC2 instance.

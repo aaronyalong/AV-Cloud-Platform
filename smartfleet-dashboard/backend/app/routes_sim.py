@@ -132,7 +132,8 @@ def _backfill(days: int, per_day: int):
     far = {"collision": 0.04, "pedestrian": 0.09, "emergency_siren": 0.15, "stopped_vehicle": 0.07,
            "red_light": 0.06, "horn": 0.12}
     with tx(None, "platform_admin") as c:
-        veh = rows(c.execute(text("SELECT vehicle_id, tenant_id FROM vehicle")))
+        veh = rows(c.execute(text("SELECT vehicle_id, tenant_id FROM vehicle "
+                                  "WHERE run_id IS DISTINCT FROM 'team'")))   # no fake history for team vehicles
         models = {r[0]: r[1] for r in c.execute(text("SELECT name, version FROM model_version WHERE status='active'"))}
         batch = []
         for d in range(days):

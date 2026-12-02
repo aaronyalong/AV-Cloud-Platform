@@ -16,6 +16,7 @@ from .routes_alerts import router as alerts_router
 from .routes_dashboard import router as dashboard_router
 from .routes_sim import router as sim_router
 from .routes_stats import router as stats_router
+from .routes_team import router as team_router
 from .seed import seed
 from .util import metrics
 
@@ -69,5 +70,5 @@ def healthz():
     return {"ok": True}
 
 
-for r in (dashboard_router, alerts_router, stats_router, admin_router, sim_router):
+for r in (dashboard_router, alerts_router, stats_router, admin_router, sim_router, team_router):
     app.include_router(r)

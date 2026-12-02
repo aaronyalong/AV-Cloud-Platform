@@ -101,7 +101,7 @@ export default function Dashboard({ me }) {
         {toasts.map(({ id, a }) => (
           <div key={id} className={`toast ${a.severity}`} onClick={() => open(a)} style={{ cursor: 'pointer' }}>
             <b>{a.severity.toUpperCase()}</b> · {label(a.type)} · {a.vehicle_id}
-            <div style={{ fontSize: 11, opacity: 0.8 }}>model {a.model_name} v{a.model_version} · conf {a.confidence?.toFixed(2)} · click to review</div>
+            <div style={{ fontSize: 11, opacity: 0.8 }}>{a.model_name ? `model ${a.model_name} v${a.model_version} · conf ${a.confidence?.toFixed(2)}` : 'from the team platform'} · click to review</div>
           </div>
         ))}
       </div>

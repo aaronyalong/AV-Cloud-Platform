@@ -7,7 +7,8 @@ import { usePoll } from '../usePoll'
 
 const STATUSES = ['open', 'acknowledged', 'assigned', 'dispatched', 'resolved', 'false_alarm']
 const SEVERITIES = ['critical', 'high', 'medium', 'low']
-const TYPES = ['collision', 'pedestrian', 'emergency_siren', 'stopped_vehicle', 'red_light', 'horn']
+const TYPES = ['collision', 'pedestrian', 'emergency_siren', 'stopped_vehicle', 'red_light', 'horn',
+  'harsh_braking', 'glass_break', 'vehicle_alarm', 'vehicle_disconnected', 'low_tire_pressure', 'low_battery', 'low_fuel']
 // DT-2 (mirrors the server rules so the UI only offers valid actions; the server re-checks every request)
 const DT2 = {
   acknowledge: { from: ['open'], text: 'Acknowledge' },
@@ -75,7 +76,9 @@ function Drawer({ id, me, onClose, onChanged }) {
       <div className="kv" style={{ margin: '10px 0' }}>
         <div>Vehicle</div><div>{a.vehicle.name} ({a.vehicle_id}) · run {a.vehicle.run_id}</div>
         <div>Detected</div><div>{fmtTime(a.event_ts)} ({ago(a.event_ts)} ago)</div>
-        <div>Model</div><div>{a.model_name} v{a.model_version} · confidence {a.confidence?.toFixed(2)}</div>
+        {a.evidence?.source === 'team'
+          ? <><div>Source</div><div>Team platform · {a.evidence.team_type}{a.evidence.description ? ` · ${a.evidence.description}` : ''}</div></>
+          : <><div>Model</div><div>{a.model_name} v{a.model_version} · confidence {a.confidence?.toFixed(2)}</div></>}
         <div>Assignee</div><div>{a.assignee || '—'}</div>
         <div>Version</div><div>{a.version}</div>
       </div>
@@ -146,7 +149,7 @@ export default function Alerts({ me }) {
           <tbody>
             {(d?.items || []).map((a) => (
               <tr key={a.alert_id} className={`click ${a.alert_id === sel ? 'sel' : ''}`} onClick={() => setParams({ id: a.alert_id })}>
-                <td><Sev s={a.severity} /></td><td>{label(a.type)}</td><td>{a.vehicle_id}</td><td>{a.model_name} v{a.model_version}</td>
+                <td><Sev s={a.severity} /></td><td>{label(a.type)}</td><td>{a.vehicle_id}</td><td>{a.model_name ? `${a.model_name} v${a.model_version}` : 'team platform'}</td>
                 <td>{a.confidence?.toFixed(2)}</td><td>{ago(a.created_at)} ago</td><td><Status s={a.status} /></td><td>{a.assignee || '—'}</td>
               </tr>
             ))}

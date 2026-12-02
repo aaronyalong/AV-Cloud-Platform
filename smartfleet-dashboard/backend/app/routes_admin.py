@@ -160,14 +160,19 @@ class DevLoginIn(BaseModel):
 def dev_users():
     if config.AUTH_MODE != "local":
         raise HTTPException(404)
-    return json_response([{"email": e, "tenant_id": t, "role": r, "name": n} for e, t, r, n in USERS])
+    with tx(None, "platform_admin") as c:      # seed users plus operators added by the team bridge
+        data = rows(c.execute(text("SELECT email, tenant_id, role, name FROM app_user ORDER BY tenant_id, email")))
+    order = {u[0]: i for i, u in enumerate(USERS)}                  # seed users first, in their usual order
+    return json_response(sorted(data, key=lambda u: (order.get(u["email"], len(order)), u["email"])))
 
 
 @router.post("/dev/login")
 def dev_login(body: DevLoginIn):
     if config.AUTH_MODE != "local":
         raise HTTPException(404)
-    u = next((x for x in USERS if x[0] == body.email), None)
+    with tx(None, "platform_admin") as c:
+        u = c.execute(text("SELECT email, tenant_id, role, name FROM app_user WHERE email=:e"),
+                      {"e": body.email}).first()
     if not u:
         raise HTTPException(401, "unknown user")
     return json_response({"id_token": issue_dev_token(u[0], u[3], u[2], u[1])})
