@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.config import Settings
-from app.routes import alerts, commands, devices, health, media, vehicles
+from app.routes import alerts, commands, dashboard, devices, health, media, vehicles
 from avdata import mongo as avmongo
 from avdata.media import LocalMediaStore
 
@@ -38,6 +38,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(title="AV Cloud Platform API", lifespan=lifespan)
 app.include_router(health.router)
 app.include_router(vehicles.router)
+app.include_router(dashboard.router)
 app.include_router(alerts.router)
 app.include_router(commands.router)
 app.include_router(media.router)

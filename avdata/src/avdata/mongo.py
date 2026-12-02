@@ -18,6 +18,7 @@ from avdata.alerts import (
     ALERT_SEVERITIES,
     ALERT_STATUS_ACTIVE,
     ALERT_STATUSES,
+    RESOLVED_ALERT_STATUSES,
     normalize_alert_status,
     resolve_alert_type,
 )
@@ -298,6 +299,18 @@ class TenantDocuments:
 
         cursor = (
             self._db[ALERTS].find(query).sort("created_at", DESCENDING).limit(limit)
+        )
+        return [_format_alert(doc) async for doc in cursor]
+
+    async def closed_alerts(self, since: datetime, limit: int = 500) -> list[dict]:
+        """Alerts resolved or marked a false alarm at or after `since`, newest first."""
+        query = {
+            "tenant_id": self.tenant_id,
+            "status": {"$in": list(RESOLVED_ALERT_STATUSES)},
+            "updated_at": {"$gte": since},
+        }
+        cursor = (
+            self._db[ALERTS].find(query).sort("updated_at", DESCENDING).limit(limit)
         )
         return [_format_alert(doc) async for doc in cursor]
 
