@@ -2,12 +2,15 @@
 # Start the whole DIM demo: databases, schema, indexes, seed data, API, and
 # the simulator plus ingest worker. Ctrl-C stops everything except Docker.
 # Extra arguments go to the simulator, e.g. --stop veh-09 or --replay-duplicates 20
+# On a server such as EC2, API_HOST=0.0.0.0 makes the API reachable from other
+# machines. Sign-in is still a stub, so limit who can reach the port.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # Explicit workspace paths also support local installations whose editable
 # package hooks are not loaded by Python.
 export PYTHONPATH="$PWD/avdata/src:$PWD/api:$PWD/workers/src${PYTHONPATH:+:$PYTHONPATH}"
+API_HOST="${API_HOST:-127.0.0.1}"
 API_PORT="${API_PORT:-8000}"
 [ -f .env ] || cp .env.example .env
 
@@ -22,8 +25,8 @@ uv run --env-file .env python -m workers.seed
 
 # Do not mistake an older API on this port for the process started below.
 API_PORT="$API_PORT" uv run --no-sync python -c 'import os, socket; s = socket.socket(); s.bind(("127.0.0.1", int(os.environ["API_PORT"]))); s.close()'
-echo "==> Starting the API on port $API_PORT"
-uv run --env-file .env uvicorn app.main:app --port "$API_PORT" --log-level warning &
+echo "==> Starting the API on $API_HOST:$API_PORT"
+uv run --env-file .env uvicorn app.main:app --host "$API_HOST" --port "$API_PORT" --log-level warning &
 API_PID=$!
 # Stop the API on exit, keeping the simulator's exit status. "|| true" because
 # set -e also applies here, and wait reports the API's SIGTERM as status 143.

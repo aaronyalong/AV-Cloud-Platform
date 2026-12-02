@@ -76,6 +76,8 @@ make demo                                   # or: ./scripts/demo.sh
 
 This starts the databases, applies migrations and indexes, seeds the demo tenants, then runs the API and the simulator with the ingest worker. Open **http://localhost:8000**. Ctrl-C stops the simulator and API; the vehicles send a disconnect and show **Offline**.
 
+On a server such as EC2, run `API_HOST=0.0.0.0 make demo` so the dashboard is reachable from other machines, and open the server's address on port 8000. Sign-in is still a stub, so restrict the port to the people who need it.
+
 Things to show:
 
 | Show | How |
