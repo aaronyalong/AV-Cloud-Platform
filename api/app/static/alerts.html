@@ -82,6 +82,13 @@
   .note { margin-top: 10px; font-size: 14px; }
   .note.ok { color: var(--online-fg); }
   .note.warn { color: var(--offline-fg); }
+  .status-pill.SENT { background: var(--stale-bg); color: var(--stale-fg); }
+  .status-pill.ACKED { background: var(--online-bg); color: var(--online-fg); }
+  .status-pill.REJECTED, .status-pill.EXPIRED { background: var(--offline-bg); color: var(--offline-fg); }
+  .commands { list-style: none; margin: 10px 0 0; padding: 0; }
+  .commands li { display: flex; gap: 10px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+  .commands li:last-child { border-bottom: 0; }
+  .commands .when { font-variant-numeric: tabular-nums; color: var(--muted); min-width: 72px; }
   .error { margin: 16px 24px 0; padding: 10px 14px; border-radius: 8px; background: var(--offline-bg); color: var(--offline-fg); }
   .legend { font-size: 13px; color: var(--muted); margin-top: 10px; }
   footer { padding: 0 24px 20px; font-size: 12px; color: var(--muted); }
@@ -142,6 +149,13 @@
         <button type="button" class="false-alarm" data-status="FALSE_ALARM">False Alarm</button>
       </div>
       <div id="action-note" class="note" role="status"></div>
+      <h3>Vehicle response</h3>
+      <div class="actions-bar" id="command-actions">
+        <button type="button" data-command="SLOW_DOWN">Send slow-down</button>
+        <button type="button" data-command="PULL_OVER">Send pull-over</button>
+      </div>
+      <div id="command-note" class="note" role="status"></div>
+      <ul class="commands" id="alert-commands"></ul>
     </div>
     <p class="muted" id="detail-empty">Click an alert row to view details and update its status.</p>
     <div id="empty-note" class="note ok" role="status" hidden></div>
@@ -161,6 +175,8 @@ const STATUS_LABELS = {
   RESOLVED: "Resolved",
   FALSE_ALARM: "False Alarm",
 };
+const COMMAND_LABELS = { SLOW_DOWN: "Slow-down", PULL_OVER: "Pull-over" };
+const COMMAND_STATUS_LABELS = { SENT: "Sent", ACKED: "Acknowledged", REJECTED: "Rejected", EXPIRED: "Expired" };
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -171,6 +187,7 @@ if ([...$("tenant").options].some((o) => o.value === params.get("tenant"))) {
 const state = {
   tenant: $("tenant").value,
   selectedId: params.get("alert"),
+  awaitingAck: null,
   vehicleFilter: params.get("vehicle"),
   alerts: [],
   vehicleNames: new Map(),
@@ -308,10 +325,13 @@ function renderDetail(alert) {
 
 function clearSelection(noteText = "") {
   state.selectedId = null;
+  state.awaitingAck = null;
   $("detail-title").textContent = "Select an alert";
   $("detail").hidden = true;
   $("detail-empty").hidden = false;
   $("action-note").textContent = "";
+  $("command-note").textContent = "";
+  $("alert-commands").replaceChildren();
   const emptyNote = $("empty-note");
   if (noteText) {
     emptyNote.textContent = noteText;
@@ -326,10 +346,16 @@ function clearSelection(noteText = "") {
 
 async function selectAlert(alertId) {
   state.selectedId = alertId;
+  state.awaitingAck = null;
   $("action-note").textContent = "";
+  $("command-note").textContent = "";
+  $("alert-commands").replaceChildren();
   $("empty-note").hidden = true;
   const cached = state.alerts.find((a) => a.alert_id === alertId);
-  if (cached) renderDetail(cached);
+  if (cached) {
+    renderDetail(cached);
+    loadCommands(cached);
+  }
   renderAlertsTable(state.alerts, new Date().toISOString());
   try {
     const fresh = await api(`/api/v1/alerts/${encodeURIComponent(alertId)}`);
@@ -377,6 +403,81 @@ async function updateStatus(nextStatus) {
   }
 }
 
+// --- Vehicle commands sent in response to the selected alert ---
+
+function commandsUrl(vehicleId) {
+  return `/internal/v1/vehicles/${encodeURIComponent(vehicleId)}/commands`;
+}
+
+function renderCommands(commands) {
+  const note = $("command-note");
+  const awaited = commands.find((c) => c.command_id === state.awaitingAck);
+  if (awaited && awaited.status !== "SENT") {
+    note.className = awaited.status === "ACKED" ? "note ok" : "note warn";
+    note.textContent = `Vehicle answered: ${COMMAND_STATUS_LABELS[awaited.status].toLowerCase()}.`;
+    state.awaitingAck = null;
+  }
+
+  const list = $("alert-commands");
+  list.replaceChildren();
+  for (const c of commands) {
+    const li = document.createElement("li");
+    const when = document.createElement("span");
+    when.className = "when";
+    when.textContent = new Date(c.sent_at).toLocaleTimeString();
+    const pill = document.createElement("span");
+    pill.className = `status-pill ${c.status}`;
+    pill.textContent = COMMAND_STATUS_LABELS[c.status] || c.status;
+    const what = document.createElement("span");
+    const label = COMMAND_LABELS[c.command] || c.command;
+    what.textContent = c.acked_at
+      ? `${label} · answered after ${((new Date(c.acked_at) - new Date(c.sent_at)) / 1000).toFixed(1)} s`
+      : label;
+    li.append(when, pill, what);
+    list.append(li);
+  }
+}
+
+async function loadCommands(alert) {
+  try {
+    const { commands } = await api(`${commandsUrl(alert.vehicle_id)}?limit=20`);
+    // Ignore the answer if another alert was selected while it was loading.
+    if (state.selectedId !== alert.alert_id) return;
+    renderCommands(commands.filter((c) => c.alert_id === alert.alert_id));
+  } catch {
+    // The next refresh retries; the alert itself is still shown.
+  }
+}
+
+async function sendCommand(command) {
+  const alert = state.alerts.find((a) => a.alert_id === state.selectedId);
+  if (!alert) return;
+
+  const buttons = [...$("command-actions").querySelectorAll("button")];
+  for (const b of buttons) b.disabled = true;
+  const note = $("command-note");
+  note.className = "note muted";
+  note.textContent = "Sending…";
+
+  try {
+    const sent = await api(commandsUrl(alert.vehicle_id), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ command, alert_id: alert.alert_id }),
+    });
+    if (state.selectedId === alert.alert_id) {
+      state.awaitingAck = sent.command_id;
+      note.textContent = `${COMMAND_LABELS[command]} sent to ${alert.vehicle_id}. Waiting for the vehicle…`;
+      await loadCommands(alert);
+    }
+  } catch (err) {
+    note.className = "note warn";
+    note.textContent = `Not sent: ${err.message}`;
+  } finally {
+    for (const b of buttons) b.disabled = false;
+  }
+}
+
 // --- Periodic polling ---
 
 async function refresh() {
@@ -394,6 +495,7 @@ async function refresh() {
       const current = alerts.find((a) => a.alert_id === state.selectedId);
       if (current) {
         renderDetail(current);
+        loadCommands(current);
       } else {
         clearSelection();
       }
@@ -416,6 +518,10 @@ function syncNavLinks() {
 
 for (const btn of $("status-actions").querySelectorAll("button")) {
   btn.addEventListener("click", () => updateStatus(btn.dataset.status));
+}
+
+for (const btn of $("command-actions").querySelectorAll("button")) {
+  btn.addEventListener("click", () => sendCommand(btn.dataset.command));
 }
 
 $("tenant").addEventListener("change", () => {

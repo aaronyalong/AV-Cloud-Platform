@@ -1,7 +1,7 @@
 """Vehicle commands, for the alert component (internal, not for the dashboard's users).
 
-Locally the dashboard's "Send pull-over" button calls this directly, standing
-in for the alert component.
+The alerts page calls this when staff respond to an alert, passing the alert's
+id. Locally the fleet page's "Send pull-over" button calls it directly too.
 """
 
 from typing import Annotated, Literal
