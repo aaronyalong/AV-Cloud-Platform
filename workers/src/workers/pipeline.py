@@ -82,6 +82,7 @@ async def main() -> None:
         stop_after_s=args.stop_after,
         replay_duplicates=args.replay_duplicates,
         replay_after_s=args.replay_after,
+        traffic=True,
     )
 
     stopping = asyncio.Event()

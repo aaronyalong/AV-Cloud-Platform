@@ -1,8 +1,9 @@
 """Fake vehicles that publish envelope messages, standing in for the edge agent.
 
 Each vehicle drives a circular track, sending telemetry at 2 Hz and a
-heartbeat every 10 s. Run it through workers.pipeline, which also runs the
-ingest worker on the same in-process queue.
+heartbeat every 10 s. Demo vehicles also report a scripted collision now and
+then; traffic vehicles only drive. Run it through workers.pipeline, which also
+runs the ingest worker on the same in-process queue.
 """
 
 import asyncio
@@ -14,7 +15,7 @@ from datetime import UTC, datetime
 
 from avdata.messages import Envelope
 from workers.queue import MessageQueue
-from workers.seed import DEMO_FLEET
+from workers.seed import DEMO_FLEET, TRAFFIC_FLEET
 
 logger = logging.getLogger(__name__)
 
@@ -33,15 +34,24 @@ MAX_ACCEL_KMH_S = 8.0
 class SimVehicle:
     """A vehicle on a circular track whose speed rises and falls."""
 
-    def __init__(self, tenant_id: str, vehicle_id: str, index: int) -> None:
+    def __init__(
+        self,
+        tenant_id: str,
+        vehicle_id: str,
+        index: int,
+        lap_offset: float = 0.0,
+        collides: bool = True,
+    ) -> None:
         self.tenant_id = tenant_id
         self.vehicle_id = vehicle_id
+        # Vehicles with the same index share a track; lap_offset spaces them out.
         self.index = index
+        self.collides = collides
         self.radius_m = 40.0 + 15.0 * index
         self.base_speed = 28.0 + 6.0 * index
         self.cycle_s = 30.0 + 7.0 * index
         self.phase = index * 1.3
-        self.angle = self.phase
+        self.angle = self.phase + lap_offset
         self.speed_kmh = self.base_speed
         self.elapsed = 0.0
         self.limit_kmh: float | None = None
@@ -88,6 +98,27 @@ def collision_event(sample: dict) -> dict:
     }
 
 
+def build_fleet(traffic: bool) -> list[SimVehicle]:
+    """The demo vehicles, one track each. With traffic, each tenant's traffic
+    vehicles join the tracks of its demo vehicles, half a lap behind them."""
+    fleet: list[SimVehicle] = []
+    tracks: dict[str, list[int]] = {}
+    for tenant_id, (_, vehicles) in DEMO_FLEET.items():
+        for vehicle_id, _ in vehicles:
+            tracks.setdefault(tenant_id, []).append(len(fleet))
+            fleet.append(SimVehicle(tenant_id, vehicle_id, len(fleet)))
+    if traffic:
+        for tenant_id, vehicles in TRAFFIC_FLEET.items():
+            for position, (vehicle_id, _) in enumerate(vehicles):
+                track = tracks[tenant_id][position % len(tracks[tenant_id])]
+                fleet.append(
+                    SimVehicle(
+                        tenant_id, vehicle_id, track, lap_offset=math.pi, collides=False
+                    )
+                )
+    return fleet
+
+
 class Simulator:
     def __init__(
         self,
@@ -97,18 +128,14 @@ class Simulator:
         stop_after_s: float = 20.0,
         replay_duplicates: int = 0,
         replay_after_s: float = 15.0,
+        traffic: bool = False,
     ) -> None:
         self.queue = queue
         self.run_id = run_id
         self.stop = stop
         self.stop_after_s = stop_after_s
         self.replay_after_s = replay_after_s
-        self.vehicles = [
-            SimVehicle(tenant_id, vehicle_id, index)
-            for index, (tenant_id, vehicle_id) in enumerate(
-                (t, v) for t, (_, vehicles) in DEMO_FLEET.items() for v, _ in vehicles
-            )
-        ]
+        self.vehicles = build_fleet(traffic)
         self.recent: deque[dict] = deque(maxlen=replay_duplicates or None)
         self.replay_duplicates = replay_duplicates
         self.running: set[str] = set()
@@ -147,7 +174,7 @@ class Simulator:
                 next_heartbeat += HEARTBEAT_INTERVAL_S
             sample = vehicle.step(TELEMETRY_INTERVAL_S)
             await self.send(vehicle, "telemetry", sample)
-            if now >= next_event:
+            if vehicle.collides and now >= next_event:
                 await self.send(vehicle, "event", collision_event(sample))
                 next_event += EVENT_INTERVAL_S
             await asyncio.sleep(TELEMETRY_INTERVAL_S)

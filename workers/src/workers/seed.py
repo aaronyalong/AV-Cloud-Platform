@@ -30,13 +30,26 @@ DEMO_FLEET: dict[str, tuple[str, list[tuple[str, str]]]] = {
     "t-beta": ("Beta Mobility", [("veh-01", "Robotaxi 01")]),
 }
 
+# tenant_id -> [(vehicle_id, vehicle name), ...]. Extra vehicles for the running
+# demo, so the fleet map has traffic. They only drive: no scripted collisions.
+TRAFFIC_FLEET: dict[str, list[tuple[str, str]]] = {
+    "t-acme": [
+        ("veh-21", "Delivery van 21"),
+        ("veh-23", "Box truck 23"),
+        ("veh-26", "Shuttle 26"),
+    ],
+    "t-beta": [("veh-02", "Robotaxi 02")],
+}
+
 
 def device_id(vehicle_id: str) -> str:
     return f"dev-{vehicle_id}"
 
 
-async def seed_demo_fleet(owner_engine: AsyncEngine) -> None:
-    for tenant_id, (tenant_name, vehicles) in DEMO_FLEET.items():
+async def seed_demo_fleet(owner_engine: AsyncEngine, traffic: bool = False) -> None:
+    """Seed DEMO_FLEET, plus TRAFFIC_FLEET when traffic is set."""
+    for tenant_id, (tenant_name, demo_vehicles) in DEMO_FLEET.items():
+        vehicles = demo_vehicles + (TRAFFIC_FLEET.get(tenant_id, []) if traffic else [])
         async with tenant_transaction(owner_engine, tenant_id) as conn:
             await conn.execute(
                 text(
@@ -100,11 +113,12 @@ async def main() -> None:
         raise SystemExit("OWNER_DATABASE_URL is not set. Run with --env-file .env")
     engine = create_async_engine(url)
     try:
-        await seed_demo_fleet(engine)
+        await seed_demo_fleet(engine, traffic=True)
     finally:
         await engine.dispose()
     for tenant_id, (_, vehicles) in DEMO_FLEET.items():
-        print(f"{tenant_id}: {', '.join(v for v, _ in vehicles)}")
+        everything = vehicles + TRAFFIC_FLEET.get(tenant_id, [])
+        print(f"{tenant_id}: {', '.join(v for v, _ in everything)}")
     keys = seed_demo_media(Path(os.environ.get("MEDIA_DIR", "media")))
     print(f"media: {len(keys)} sample frames, e.g. {keys[0]}")
 

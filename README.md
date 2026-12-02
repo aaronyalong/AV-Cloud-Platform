@@ -28,7 +28,7 @@ Vehicle simulator ──► queue ──► ingest worker ──► PostgreSQL  
                               browser pages
 ```
 
-1. **Simulator:** 4 vehicles (`t-acme`: veh-07, veh-09, veh-12; `t-beta`: veh-01) send telemetry twice a second, a heartbeat every 10 s, and a scripted collision event every 45 s.
+1. **Simulator:** 8 vehicles send telemetry twice a second and a heartbeat every 10 s. Four of them (`t-acme`: veh-07, veh-09, veh-12; `t-beta`: veh-01) also report a scripted collision every 45 s. The other four only drive, so the fleet map has traffic.
 2. **Ingest worker:** checks each message and stores it exactly once, using its message id. Telemetry and events go to MongoDB; heartbeats update PostgreSQL.
 3. **Alerts:** a collision event raises an alert. A vehicle has at most one open alert of each type.
 4. **API:** every query is limited to the caller's tenant, by PostgreSQL row-level security and a tenant-scoped MongoDB wrapper.
@@ -65,7 +65,7 @@ Things to try:
 | Alert to resolution | Open **Alert Management** and select a collision alert. Click **Send pull-over**: the command shows **Sent**, then **Acked**. Then click **Resolve**. |
 | Manual alert | Open **Alert Simulator**, pick a vehicle and alert type, and click **Generate Alert**. |
 | Sensors | Open **IoT Device Manager**, select a vehicle and a sensor, change a setting, and run diagnostics. |
-| Tenant isolation | Switch the tenant picker to `t-beta`: only veh-01 is visible. |
+| Tenant isolation | Switch the tenant picker to `t-beta`: only Beta Mobility's two vehicles are visible. |
 | Lost connection | `make demo ARGS="--stop veh-09"`. veh-09 goes silent after 20 s, then shows **Stale**, then **Offline**. |
 | Duplicates stored once | `make demo ARGS="--replay-duplicates 20"`. The worker's log shows `'duplicate': 20`. |
 | Tests | `make test` |
