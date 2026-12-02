@@ -14,3 +14,8 @@ class Settings(BaseSettings):
     # download links stop working when the API restarts.
     media_dir: Path = Path("media")
     media_signing_key: str | None = None
+    # Sign-in. Without a signing key a random one is used, so everyone signs in
+    # again after the API restarts. With auth_required, callers must sign in:
+    # the X-Tenant-Id header alone is no longer accepted.
+    auth_signing_key: str | None = None
+    auth_required: bool = False

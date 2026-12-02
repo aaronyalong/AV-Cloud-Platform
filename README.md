@@ -46,7 +46,7 @@ Everything runs on one machine. The AWS services in the team's design are replac
 | AWS IoT Core and SQS | In-process queue |
 | DocumentDB | MongoDB 7 |
 | S3 presigned URLs | Signed links to files in `media/` |
-| Cognito sign-in | `X-Tenant-Id` header (plus `X-User-Role` on device routes) |
+| Cognito sign-in | A sign-in page with demo users and signed tokens, or the `X-Tenant-Id` header when signed out |
 
 ## Run it
 
@@ -79,7 +79,7 @@ Things to try:
 
 Tested on a `t3.small` instance running Ubuntu 26.04 with 20 GiB of storage.
 
-1. In the instance's security group, allow TCP ports 22 and 8000 from your own IPv4 address only. Sign-in is a stub, so the security group is the only access control.
+1. In the instance's security group, allow TCP ports 22 and 8000 from your own IPv4 address only. Sign-in has no passwords, so the security group is the only access control.
 2. Connect over SSH and install the tools:
    ```bash
    sudo apt-get update && sudo apt-get install -y docker.io docker-compose-v2 git make curl tmux
@@ -98,9 +98,24 @@ Tested on a `t3.small` instance running Ubuntu 26.04 with 20 GiB of storage.
 
 `API_HOST=0.0.0.0` makes the API reachable from other machines. `tmux` keeps the demo running after you disconnect: press Ctrl-b then d to detach, and run `tmux attach -t demo` to return. The public address changes each time the instance is stopped and started.
 
+## Sign-in and roles
+
+Open **Sign in** in the navigation (or `/login`) and pick a demo user. The page then acts as that user: the API takes the tenant and role from a signed token, the navigation shows only the pages that role may open, and the tenant picker is fixed to the user's tenant. The roles and their permissions follow the system dashboard design on the `vla_dashboard_andres` branch.
+
+| Role | Can do |
+|---|---|
+| Platform admin | View everything, open any tenant, see system health. Cannot act on alerts. |
+| Tenant admin | Everything within one tenant, including system health |
+| Fleet operator | Respond to alerts, command vehicles, manage sensors, create test alerts, export statistics |
+| Support staff | Respond to alerts and view statistics |
+| AI engineer | View, create test alerts, export statistics |
+| Vehicle owner | View only |
+
+Signed out, every page works as before with the tenant picker. To make sign-in mandatory, set `AUTH_REQUIRED=true` in `.env`; a signed-out visit then goes to the sign-in page. The rules are in one table in `api/app/auth.py`. An external vehicle agent signs in as `edge-agent@example.com` through `POST /api/v1/auth/login`.
+
 ## API
 
-All routes need an `X-Tenant-Id` header. Full details are at `/docs` while the API is running.
+All routes need a sign-in token or an `X-Tenant-Id` header (see [Sign-in and roles](#sign-in-and-roles)). Full details are at `/docs` while the API is running.
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -145,7 +160,7 @@ Things to know:
 
 ## Not built yet
 
-- **Real sign-in:** the tenant and role come from request headers that the caller controls.
+- **Real sign-in:** the demo users have no passwords, and signed-out callers can still name any tenant in a header unless `AUTH_REQUIRED` is set. Vehicle owners see their whole tenant, not only their own vehicle, and pages don't yet hide the buttons a role can't use (the API refuses them).
 - **CARLA:** the vehicles are simulated in Python.
 - **Sound-based detection:** alerts come from vehicle events or the alert simulator, not from an audio model.
 - **Managed AWS services:** IoT Core, SQS, S3, Cognito, and DocumentDB are replaced by the local stand-ins above.

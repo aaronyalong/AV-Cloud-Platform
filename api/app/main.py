@@ -9,15 +9,17 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from app.auth import enforce_permissions
 from app.config import Settings
 from app.metrics import ApiMetrics
 from app.routes import (
     alerts,
+    auth,
     commands,
     dashboard,
     devices,
@@ -43,6 +45,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.metrics = ApiMetrics()
     signing_key = settings.media_signing_key or secrets.token_hex(32)
     app.state.media_store = LocalMediaStore(settings.media_dir, signing_key.encode())
+    app.state.auth_key = (settings.auth_signing_key or secrets.token_hex(32)).encode()
+    app.state.auth_required = settings.auth_required
     try:
         yield
     finally:
@@ -50,8 +54,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await mongo.close()
 
 
-app = FastAPI(title="AV Cloud Platform API", lifespan=lifespan)
+app = FastAPI(
+    title="AV Cloud Platform API",
+    lifespan=lifespan,
+    dependencies=[Depends(enforce_permissions)],
+)
 app.include_router(health.router)
+app.include_router(auth.router)
 app.include_router(vehicles.router)
 app.include_router(dashboard.router)
 app.include_router(alerts.router)
@@ -117,6 +126,12 @@ async def index() -> FileResponse:
 async def dashboard_page() -> FileResponse:
     """The system dashboard: status tiles, the fleet map, and the live alert feed."""
     return FileResponse(DASHBOARD_HTML)
+
+
+@app.get("/login", include_in_schema=False)
+async def login_page() -> FileResponse:
+    """The sign-in page: pick a demo user."""
+    return FileResponse(STATIC_DIR / "login.html")
 
 
 @app.get("/alerts", include_in_schema=False)
