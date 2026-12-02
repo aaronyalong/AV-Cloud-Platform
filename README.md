@@ -98,6 +98,31 @@ Tested on a `t3.small` instance running Ubuntu 26.04 with 20 GiB of storage.
 
 `API_HOST=0.0.0.0` makes the API reachable from other machines. `tmux` keeps the demo running after you disconnect: press Ctrl-b then d to detach, and run `tmux attach -t demo` to return. The public address changes each time the instance is stopped and started.
 
+## Connect CARLA or another vehicle agent
+
+The vehicle `carla-01` in tenant `t-acme` is registered for an outside agent. The simulator does not drive it, so everything shown for it comes from what the agent sends. Until it sends a heartbeat it shows as **Never connected**.
+
+Post one message at a time to `POST /internal/v1/ingest` with the header `X-Tenant-Id: t-acme`:
+
+```bash
+curl -X POST http://<address>:8000/internal/v1/ingest \
+  -H 'X-Tenant-Id: t-acme' -H 'Content-Type: application/json' \
+  -d '{"schema":"sv.v1","msg_id":"<a new id for every message>","tenant_id":"t-acme",
+       "vehicle_id":"carla-01","run_id":"carla-run-1","ts":"2026-12-02T21:30:00Z",
+       "channel":"heartbeat","data":{}}'
+```
+
+A reply of `202` with `"outcome"` naming the channel means it was stored. `422` means the message was malformed or the vehicle is not registered.
+
+| Channel | When to send | `data` |
+|---|---|---|
+| `heartbeat` | Every 10 s. The vehicle shows **Online** for 30 s after each one. | `{}` |
+| `telemetry` | Twice a second | `speed_kmh`, `x`, `y`, `heading_deg`, `throttle` (0 to 1), `brake` (0 to 1), `steer` (-1 to 1). All seven are required. |
+| `event` | When something happens | `type` (`collision` raises an alert) and `severity` (`low`, `medium`, or `high`). Other fields, such as `speed_kmh`, are kept. |
+| `disconnect` | On a clean shutdown | `{}` |
+
+`ts` is the time of the reading in UTC, and `msg_id` must be new for every message: a repeated id is stored once. `x` and `y` are in metres, so CARLA's own coordinates can be sent as they are. To register more vehicles, add them to `EXTERNAL_FLEET` in `workers/src/workers/seed.py` and restart the demo.
+
 ## AWS services
 
 Three AWS services can replace their local stand-ins. Each is switched on by one setting in `.env` and off by leaving it out, so the platform runs the same way with none, some, or all of them.
@@ -196,7 +221,7 @@ Things to know:
 ## Not built yet
 
 - **Real sign-in:** the demo users have no passwords, and signed-out callers can still name any tenant in a header unless `AUTH_REQUIRED` is set. Pages don't yet hide the buttons a role can't use (the API refuses them).
-- **CARLA:** the vehicles are simulated in Python.
+- **CARLA:** the eight fleet vehicles are simulated in Python. `carla-01` is registered for a CARLA bridge (see [Connect CARLA or another vehicle agent](#connect-carla-or-another-vehicle-agent)), but the bridge itself is not in this repo.
 - **Audio from the simulation:** the audio model is real, but the clips vehicles upload are dataset recordings, not sound captured in CARLA. The model is small and knows three hazard sounds.
 - **Managed AWS services:** S3, SQS, and SNS can be switched on (see [AWS services](#aws-services)). IoT Core, Cognito, and DocumentDB are still replaced by the local stand-ins above.
 - **Command expiry:** a vehicle command that is never acknowledged stays **Sent**.

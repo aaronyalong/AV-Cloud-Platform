@@ -203,6 +203,7 @@ if ([...$("tenant").options].some((o) => o.value === params.get("tenant"))) $("t
 const state = {
   tenant: $("tenant").value, paused: false, epoch: 0, fails: 0, lastOk: 0, timer: null,
   selected: null, vehicles: [], asOf: null, seen: null, markers: new Map(),
+  tracks: new Map(),
 };
 
 function el(tag, props = {}, ...children) {
@@ -330,11 +331,21 @@ function renderFeed(alerts) {
 }
 
 // The simulator drives each vehicle round its own circular track, so a ring at
-// the vehicle's distance from the centre is the road it is on.
+// the vehicle's distance from the centre is the road it is on. The ring is
+// drawn once the vehicle has been seen moving along it. A vehicle reported
+// from CARLA follows real roads, so its distance changes and it gets no ring.
 function renderMap(vehicles) {
   const placed = vehicles.filter((v) => v.x != null && v.y != null);
-  const radii = [...new Set(placed.map((v) => Math.round(Math.hypot(v.x, v.y))))];
-  const extent = Math.max(60, ...radii) * 1.3;
+  for (const v of placed) {
+    const r = Math.hypot(v.x, v.y);
+    const seen = state.tracks.get(v.vehicle_id);
+    if (!seen) state.tracks.set(v.vehicle_id, { r, x: v.x, y: v.y, ring: false, off: false });
+    else if (Math.abs(r - seen.r) > 2) Object.assign(seen, { ring: false, off: true });
+    else if (!seen.off && Math.hypot(v.x - seen.x, v.y - seen.y) > 3) seen.ring = true;
+  }
+  const reach = placed.map((v) => Math.hypot(v.x, v.y));
+  const radii = [...new Set(placed.filter((v) => state.tracks.get(v.vehicle_id).ring).map((v) => Math.round(Math.hypot(v.x, v.y))))];
+  const extent = Math.max(60, ...reach) * 1.3;
   const unit = extent / 100;
   $("map").setAttribute("viewBox", `${-extent} ${-extent} ${2 * extent} ${2 * extent}`);
   $("roads").replaceChildren(...radii.flatMap((r) => [
@@ -434,6 +445,7 @@ function syncNavLinks() {
 $("tenant").addEventListener("change", (e) => {
   state.tenant = e.target.value;
   Object.assign(state, { selected: null, seen: null, fails: 0, lastOk: 0, vehicles: [] });
+  state.tracks.clear();
   $("toasts").replaceChildren();
   syncNavLinks();
   tick();

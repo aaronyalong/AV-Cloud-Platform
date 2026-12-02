@@ -47,6 +47,14 @@ TRAFFIC_FLEET: dict[str, list[tuple[str, str]]] = {
 }
 
 
+# tenant_id -> [(vehicle_id, vehicle name), ...]. Vehicles that an outside
+# agent reports for, such as a CARLA bridge posting to /internal/v1/ingest.
+# They are registered so their messages are accepted; the simulator does not
+# drive them, and they have no simulated sensors.
+EXTERNAL_FLEET: dict[str, list[tuple[str, str]]] = {
+    "t-acme": [("carla-01", "CARLA vehicle 01")],
+}
+
 # (tenant_id, vehicle_id) -> the user who owns the vehicle. A signed-in vehicle
 # owner sees only their own vehicles; the address matches the API's demo owner.
 VEHICLE_OWNERS: dict[tuple[str, str], str] = {
@@ -58,10 +66,16 @@ def device_id(vehicle_id: str) -> str:
     return f"dev-{vehicle_id}"
 
 
-async def seed_demo_fleet(owner_engine: AsyncEngine, traffic: bool = False) -> None:
-    """Seed DEMO_FLEET, plus TRAFFIC_FLEET when traffic is set."""
+async def seed_demo_fleet(
+    owner_engine: AsyncEngine, traffic: bool = False, external: bool = False
+) -> None:
+    """Seed DEMO_FLEET, plus TRAFFIC_FLEET and EXTERNAL_FLEET when asked."""
     for tenant_id, (tenant_name, demo_vehicles) in DEMO_FLEET.items():
-        vehicles = demo_vehicles + (TRAFFIC_FLEET.get(tenant_id, []) if traffic else [])
+        simulated = demo_vehicles + (
+            TRAFFIC_FLEET.get(tenant_id, []) if traffic else []
+        )
+        reported = EXTERNAL_FLEET.get(tenant_id, []) if external else []
+        vehicles = simulated + reported
         async with tenant_transaction(owner_engine, tenant_id) as conn:
             await conn.execute(
                 text(
@@ -91,7 +105,8 @@ async def seed_demo_fleet(owner_engine: AsyncEngine, traffic: bool = False) -> N
                     },
                 )
 
-                await seed_sensors(conn, tenant_id, vehicle_id)
+                if (vehicle_id, name) in simulated:
+                    await seed_sensors(conn, tenant_id, vehicle_id)
                 # An UPDATE, so vehicles seeded before owners existed get one too.
                 await conn.execute(
                     text(
@@ -162,11 +177,15 @@ async def main() -> None:
         raise SystemExit("OWNER_DATABASE_URL is not set. Run with --env-file .env")
     engine = create_async_engine(url)
     try:
-        await seed_demo_fleet(engine, traffic=True)
+        await seed_demo_fleet(engine, traffic=True, external=True)
     finally:
         await engine.dispose()
     for tenant_id, (_, vehicles) in DEMO_FLEET.items():
-        everything = vehicles + TRAFFIC_FLEET.get(tenant_id, [])
+        everything = (
+            vehicles
+            + TRAFFIC_FLEET.get(tenant_id, [])
+            + EXTERNAL_FLEET.get(tenant_id, [])
+        )
         print(f"{tenant_id}: {', '.join(v for v, _ in everything)}")
     store = open_media_store(
         Path(os.environ.get("MEDIA_DIR", "media")),
