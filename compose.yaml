@@ -29,6 +29,13 @@ services:
       - "127.0.0.1:${MONGO_PORT:-27017}:27017"
     volumes:
       - mongodata:/data/db
+    # MongoDB keeps a file open for every collection and index. Docker's default
+    # limit of 1024 is too low: two test runs in a row reached it and MongoDB
+    # stopped. 64000 is the value MongoDB recommends.
+    ulimits:
+      nofile:
+        soft: 64000
+        hard: 64000
     healthcheck:
       test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
       interval: 5s
