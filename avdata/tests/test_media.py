@@ -70,3 +70,12 @@ def test_tampered_link_is_refused(store):
 def test_expired_link_is_refused(store):
     key, expires, signature = link_parts(store.download_url("t-acme", KEY, -1))
     assert store.verified_path(key, expires, signature) is None
+
+
+def test_save_bytes_writes_tenant_media_and_blocks_cross_tenant(store, tmp_path):
+    audio_key = "t-acme/r1/veh-07/audio/clip.wav"
+    saved = store.save_bytes("t-acme", audio_key, b"RIFFtest")
+    assert saved == (tmp_path / audio_key).resolve()
+    assert saved.read_bytes() == b"RIFFtest"
+    with pytest.raises(MediaKeyError):
+        store.save_bytes("t-beta", audio_key, b"nope")

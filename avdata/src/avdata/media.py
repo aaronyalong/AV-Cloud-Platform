@@ -71,3 +71,16 @@ class LocalMediaStore:
             return None
         path = (self.root / key).resolve()
         return path if path.is_relative_to(self.root.resolve()) else None
+
+    def save_bytes(self, tenant_id: str, key: str, data: bytes) -> Path:
+        """Write raw media bytes under the tenant's local folder."""
+        media_key = MediaKey.parse(key)
+        if media_key.tenant_id != tenant_id:
+            raise MediaKeyError("key belongs to another tenant")
+        root = self.root.resolve()
+        path = (root / str(media_key)).resolve()
+        if not path.is_relative_to(root):
+            raise MediaKeyError("key escapes media directory")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        return path

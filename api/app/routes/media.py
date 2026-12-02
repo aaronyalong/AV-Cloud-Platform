@@ -17,6 +17,26 @@ router = APIRouter(tags=["media"])
 
 Tenant = Annotated[str, Depends(current_tenant)]
 URL_LIFETIME_S = 300
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+
+
+@router.put("/api/v1/media/upload", status_code=201)
+async def upload_media(request: Request, tenant_id: Tenant, key: str) -> dict:
+    """Store an audio clip or camera frame under the local media directory."""
+    try:
+        media_key = MediaKey.parse(key)
+    except MediaKeyError as error:
+        raise HTTPException(422, str(error)) from None
+    if media_key.tenant_id != tenant_id:
+        raise HTTPException(404, "media not found")
+    await require_vehicle(request, tenant_id, media_key.vehicle_id)
+    data = await request.body()
+    if not data:
+        raise HTTPException(422, "media payload must not be empty")
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise HTTPException(413, "media payload exceeds 10 MiB limit")
+    request.app.state.media_store.save_bytes(tenant_id, str(media_key), data)
+    return {"key": str(media_key), "size_bytes": len(data)}
 
 
 @router.get("/api/v1/media/download-url")

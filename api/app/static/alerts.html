@@ -70,6 +70,18 @@
   .detail-meta .k { font-size: 12px; color: var(--muted); }
   .detail-desc { margin-top: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; font-size: 14px; }
   .detail-desc .k { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  .evidence-box { margin-top: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; display: grid; gap: 10px; }
+  .evidence-box audio { width: 100%; height: 36px; }
+  .evidence-box img { max-width: 100%; border-radius: 6px; border: 1px solid var(--line); display: block; }
+  .filters { display: flex; flex-wrap: wrap; gap: 10px 16px; margin-bottom: 10px; align-items: center; }
+  .update-inputs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 10px; }
+  .update-inputs label { display: grid; gap: 4px; font-size: 13px; }
+  .update-inputs input { font: inherit; padding: 6px 9px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--text); }
+  .rules-panel { margin: 0 24px 20px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+  .rules-panel summary { cursor: pointer; font-weight: 600; font-size: 15px; }
+  .rules-grid { display: grid; gap: 8px; margin: 12px 0; }
+  .rule-row { display: grid; grid-template-columns: minmax(0, 1fr) auto 110px; gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+  .rule-row input[type="number"] { width: 100%; font: inherit; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--text); }
   .actions-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
   button { font: inherit; font-weight: 600; padding: 7px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--text); cursor: pointer; }
   button:hover:not(:disabled) { background: var(--row-hover); border-color: var(--accent); }
@@ -120,7 +132,11 @@
 <main>
   <section>
     <h2 id="list-title">Active Alerts</h2>
-    <label>View <select id="alert-view"><option value="active">Unresolved alerts</option><option value="all">All alerts and history</option></select></label>
+    <div class="filters">
+      <label>View <select id="alert-view"><option value="active">Unresolved alerts</option><option value="all">All alerts and history</option></select></label>
+      <label>Category <select id="filter-category"><option value="">All categories</option></select></label>
+      <label>Severity <select id="filter-severity"><option value="">All</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select></label>
+    </div>
     <table>
       <thead><tr><th>Vehicle</th><th>Alert</th><th>Severity</th><th>Status</th><th>Created</th></tr></thead>
       <tbody id="alerts-body"><tr><td colspan="5" class="muted">Loading…</td></tr></tbody>
@@ -141,14 +157,29 @@
         <div><div class="k">Last updated</div><div id="d-updated">–</div></div>
         <div><div class="k">Source</div><div id="d-source">–</div></div>
         <div><div class="k">Alert ID</div><div class="mono" id="d-id">–</div></div>
+        <div><div class="k">Confidence</div><div id="d-confidence">–</div></div>
+        <div><div class="k">Assignee</div><div id="d-assignee">–</div></div>
       </div>
       <div class="detail-desc">
         <div class="k">Description</div>
         <div id="d-description" class="muted">No description provided.</div>
       </div>
+      <div class="evidence-box" id="evidence-wrap" hidden>
+        <div class="k" style="font-size:12px;color:var(--muted);">Captured evidence</div>
+        <div id="evidence-audio-wrap" hidden>
+          <audio id="evidence-audio" controls preload="none"></audio>
+        </div>
+        <div id="evidence-frame-wrap" hidden>
+          <img id="evidence-frame" alt="Captured vehicle frame">
+        </div>
+        <div id="evidence-error" class="muted" style="font-size:13px;" hidden></div>
+      </div>
       <h3>Action history</h3><ul id="alert-history"></ul>
       <h3>Update status</h3>
-      <label>Action note <input id="status-note" maxlength="1000" placeholder="Optional incident note"></label>
+      <div class="update-inputs">
+        <label>Action note <input id="status-note" maxlength="1000" placeholder="Optional incident note"></label>
+        <label>Assignee <input id="status-assignee" maxlength="120" placeholder="Optional operator name"></label>
+      </div>
       <div class="actions-bar" id="status-actions">
         <button type="button" class="ack" data-status="ACKNOWLEDGED">Acknowledge</button>
         <button type="button" class="resolve" data-status="RESOLVED">Resolve</button>
@@ -167,6 +198,15 @@
     <div id="empty-note" class="note ok" role="status" hidden></div>
   </section>
 </main>
+<details class="rules-panel" id="rules-panel">
+  <summary>Alert Rules &amp; Local Subscriptions</summary>
+  <p class="muted" style="margin:8px 0 0;font-size:13px;">Toggle which incoming vehicle/audio events raise alerts for this tenant and set minimum AI confidence cutoffs (0–100%).</p>
+  <div class="rules-grid" id="rules-grid"></div>
+  <div class="actions-bar">
+    <button type="button" id="save-rules">Save rules</button>
+    <span id="rules-note" class="note" style="margin:0;" role="status"></span>
+  </div>
+</details>
 <footer>Shows the newest 200 matching alerts. Statistics and CSV cover the full selected reporting window. Refreshes every 2 seconds.</footer>
 
 <script>
@@ -198,6 +238,7 @@ const state = {
   vehicleFilter: params.get("vehicle"),
   alerts: [],
   vehicleNames: new Map(),
+  evidenceSignature: null,
 };
 
 // --- API and formatting helpers ---
@@ -295,7 +336,9 @@ function renderDetail(alert) {
   state.selectedVersion = alert.version;
   $("alert-history").replaceChildren(...(alert.history || []).map(item => {
     const li = document.createElement("li");
-    li.textContent = `${new Date(item.at).toLocaleString()} · ${item.status.replaceAll("_", " ")}${item.note ? " · " + item.note : ""}`;
+    const who = item.assignee ? ` · assigned to ${item.assignee}` : "";
+    const note = item.note ? ` · ${item.note}` : "";
+    li.textContent = `${new Date(item.at).toLocaleString()} · ${item.status.replaceAll("_", " ")}${who}${note}`;
     return li;
   }));
   if (!alert.history?.length) { const li = document.createElement("li"); li.textContent = "No recorded history for this older alert."; $("alert-history").append(li); }
@@ -320,10 +363,16 @@ function renderDetail(alert) {
   $("d-updated").textContent = alert.updated_at ? new Date(alert.updated_at).toLocaleString() : "–";
   $("d-source").textContent = alert.source || "–";
   $("d-id").textContent = alert.alert_id;
+  $("d-confidence").textContent = alert.confidence != null
+    ? `${Math.round(alert.confidence * 100)}%${alert.model_version ? ` (${alert.model_version})` : ""}`
+    : "–";
+  $("d-assignee").textContent = alert.assignee || "Unassigned";
 
   const desc = $("d-description");
   desc.className = alert.description ? "" : "muted";
   desc.textContent = alert.description || "No description provided.";
+
+  renderEvidence(alert);
 
   for (const btn of $("status-actions").querySelectorAll("button")) {
     const isCurrent = alert.status === btn.dataset.status;
@@ -337,12 +386,54 @@ function renderDetail(alert) {
   $("empty-note").hidden = true;
 }
 
+async function renderEvidence(alert) {
+  const ev = alert.evidence || {};
+  const sig = `${state.tenant}:${alert.alert_id}:${ev.audio || ""}:${ev.frame || ""}`;
+  if (!ev.audio && !ev.frame) {
+    state.evidenceSignature = null;
+    $("evidence-wrap").hidden = true;
+    $("evidence-audio-wrap").hidden = true;
+    $("evidence-frame-wrap").hidden = true;
+    $("evidence-audio").removeAttribute("src");
+    $("evidence-frame").removeAttribute("src");
+    $("evidence-error").hidden = true;
+    return;
+  }
+  // Avoid re-signing and reloading media during background 2 s polling.
+  if (state.evidenceSignature === sig) return;
+  state.evidenceSignature = sig;
+  $("evidence-wrap").hidden = false;
+  $("evidence-audio-wrap").hidden = true;
+  $("evidence-frame-wrap").hidden = true;
+  $("evidence-error").hidden = true;
+
+  try {
+    if (ev.audio) {
+      const { url } = await api(`/api/v1/media/download-url?key=${encodeURIComponent(ev.audio)}`);
+      if (state.evidenceSignature !== sig) return;
+      $("evidence-audio").src = url;
+      $("evidence-audio-wrap").hidden = false;
+    }
+    if (ev.frame) {
+      const { url } = await api(`/api/v1/media/download-url?key=${encodeURIComponent(ev.frame)}`);
+      if (state.evidenceSignature !== sig) return;
+      $("evidence-frame").src = url;
+      $("evidence-frame-wrap").hidden = false;
+    }
+  } catch (err) {
+    $("evidence-error").textContent = `Evidence unavailable: ${err.message}`;
+    $("evidence-error").hidden = false;
+  }
+}
+
 function clearSelection(noteText = "") {
   state.selectedId = null;
   state.awaitingAck = null;
+  state.evidenceSignature = null;
   $("detail-title").textContent = "Select an alert";
   $("detail").hidden = true;
   $("detail-empty").hidden = false;
+  $("evidence-wrap").hidden = true;
   $("action-note").textContent = "";
   $("command-note").textContent = "";
   $("alert-commands").replaceChildren();
@@ -360,7 +451,9 @@ function clearSelection(noteText = "") {
 
 async function selectAlert(alertId) {
   state.selectedId = alertId;
+  state.evidenceSignature = null;
   $("status-note").value = "";
+  $("status-assignee").value = "";
   state.awaitingAck = null;
   $("action-note").textContent = "";
   $("command-note").textContent = "";
@@ -392,10 +485,16 @@ async function updateStatus(nextStatus) {
   note.textContent = "Updating…";
 
   try {
+    const assigneeVal = $("status-assignee").value.trim();
     const updated = await api(`/api/v1/alerts/${encodeURIComponent(alertId)}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status: nextStatus, version: state.selectedVersion, note: $("status-note").value.trim() || null }),
+      body: JSON.stringify({
+        status: nextStatus,
+        version: state.selectedVersion,
+        note: $("status-note").value.trim() || null,
+        assignee: assigneeVal || null,
+      }),
     });
 
     // Resolved and False Alarm are terminal states, so clear them from the active list.
@@ -493,6 +592,82 @@ async function sendCommand(command) {
   }
 }
 
+// --- Catalog filters and local alert subscription rules ---
+
+async function loadCategoriesAndRules() {
+  try {
+    const [catalog, prefs] = await Promise.all([
+      api("/api/v1/alerts/types"),
+      api("/api/v1/alerts/preferences"),
+    ]);
+    const catSelect = $("filter-category");
+    const prev = catSelect.value;
+    catSelect.replaceChildren(new Option("All categories", ""));
+    for (const group of catalog.categories) {
+      catSelect.append(new Option(group.category, group.category));
+    }
+    if ([...catSelect.options].some((o) => o.value === prev)) catSelect.value = prev;
+
+    const grid = $("rules-grid");
+    grid.replaceChildren();
+    for (const group of catalog.categories) {
+      for (const entry of group.types) {
+        const row = document.createElement("div");
+        row.className = "rule-row";
+        const label = document.createElement("span");
+        label.textContent = `${group.category} · ${entry.type}`;
+
+        const toggle = document.createElement("input");
+        toggle.type = "checkbox";
+        toggle.checked = prefs.enabled_types?.[entry.type] !== false;
+        toggle.dataset.ruleType = entry.type;
+        toggle.setAttribute("aria-label", `Enable ${entry.type}`);
+
+        const cutoff = document.createElement("input");
+        cutoff.type = "number";
+        cutoff.min = "0";
+        cutoff.max = "100";
+        cutoff.step = "5";
+        cutoff.value = String(Math.round((prefs.min_confidence?.[entry.type] || 0) * 100));
+        cutoff.dataset.cutoffType = entry.type;
+        cutoff.title = "Minimum AI confidence (%)";
+
+        row.append(label, toggle, cutoff);
+        grid.append(row);
+      }
+    }
+  } catch {
+    // Non-fatal: alerts table still works if preferences fail to load.
+  }
+}
+
+async function saveRules() {
+  const note = $("rules-note");
+  note.className = "note muted";
+  note.textContent = "Saving…";
+  const enabled_types = {};
+  const min_confidence = {};
+  for (const cb of $("rules-grid").querySelectorAll("input[data-rule-type]")) {
+    enabled_types[cb.dataset.ruleType] = cb.checked;
+  }
+  for (const num of $("rules-grid").querySelectorAll("input[data-cutoff-type]")) {
+    const pct = Math.min(100, Math.max(0, Number(num.value || 0)));
+    min_confidence[num.dataset.cutoffType] = Number((pct / 100).toFixed(2));
+  }
+  try {
+    await api("/api/v1/alerts/preferences", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled_types, min_confidence }),
+    });
+    note.className = "note ok";
+    note.textContent = "Saved local alert rules.";
+  } catch (err) {
+    note.className = "note warn";
+    note.textContent = `Failed to save: ${err.message}`;
+  }
+}
+
 // --- Periodic polling ---
 
 async function refresh() {
@@ -500,6 +675,8 @@ async function refresh() {
     const tenant = state.tenant;
     const alertQuery = new URLSearchParams({ active_only: String($("alert-view").value === "active"), limit: "200" });
     if (state.vehicleFilter) alertQuery.set("vehicle_id", state.vehicleFilter);
+    if ($("filter-category").value) alertQuery.set("category", $("filter-category").value);
+    if ($("filter-severity").value) alertQuery.set("severity", $("filter-severity").value);
     const [{ vehicles, as_of: asOf }, { alerts }] = await Promise.all([
       api("/api/v1/vehicles"),
       api(`/api/v1/alerts?${alertQuery}`),
@@ -545,8 +722,10 @@ for (const btn of $("command-actions").querySelectorAll("button")) {
 $("tenant").addEventListener("change", () => {
   state.tenant = $("tenant").value;
   state.vehicleFilter = null;
+  $("rules-note").textContent = "";
   syncNavLinks();
   clearSelection();
+  loadCategoriesAndRules();
   refresh();
 });
 
@@ -555,7 +734,11 @@ $("alert-view").onchange = () => {
   $("list-description").textContent = $("alert-view").value === "active" ? "Shows unresolved alerts. Choose All alerts and history to review closed incidents." : "Shows the newest 200 alerts, including resolved incidents and false alarms.";
   clearSelection(); refresh();
 };
+$("filter-category").onchange = () => { clearSelection(); refresh(); };
+$("filter-severity").onchange = () => { clearSelection(); refresh(); };
+$("save-rules").addEventListener("click", saveRules);
 syncNavLinks();
+loadCategoriesAndRules();
 refresh();
 setInterval(refresh, REFRESH_MS);
 </script>

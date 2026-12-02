@@ -1,4 +1,7 @@
-"""Command API: saved as SENT only when the vehicle can be reached."""
+"""Command API and external HTTP ingest boundary."""
+
+import uuid
+from datetime import UTC, datetime
 
 import pytest
 
@@ -56,3 +59,60 @@ def test_unknown_command_is_rejected(client):
 
 def test_command_requires_tenant_header(client):
     assert send(client, "veh-07", headers={}).status_code == 401
+
+
+def test_external_http_ingest_and_command_ack_roundtrip(client):
+    msg_id = uuid.uuid4().hex
+    ingested = client.post(
+        "/internal/v1/ingest",
+        headers=ACME,
+        json={
+            "msg_id": msg_id,
+            "tenant_id": "t-acme",
+            "vehicle_id": "veh-07",
+            "run_id": "carla-1",
+            "ts": datetime.now(UTC).isoformat(),
+            "channel": "event",
+            "data": {
+                "type": "emergency_audio",
+                "severity": "high",
+                "confidence": 0.95,
+            },
+        },
+    )
+    assert ingested.status_code == 202
+    assert ingested.json() == {"msg_id": msg_id, "outcome": "event"}
+
+    sent = send(client, "veh-07", alert_id=msg_id).json()
+    pending = client.get(
+        "/internal/v1/vehicles/veh-07/commands",
+        params={"status": "SENT"},
+        headers=ACME,
+    ).json()["commands"]
+    assert any(c["command_id"] == sent["command_id"] for c in pending)
+
+    acked = client.post(
+        f"/internal/v1/vehicles/veh-07/commands/{sent['command_id']}/ack",
+        headers=ACME,
+        json={"status": "ACKED"},
+    )
+    assert acked.status_code == 200
+    assert acked.json()["status"] == "ACKED"
+
+    # Tenant header must match envelope tenant_id.
+    assert (
+        client.post(
+            "/internal/v1/ingest",
+            headers=BETA,
+            json={
+                "msg_id": uuid.uuid4().hex,
+                "tenant_id": "t-acme",
+                "vehicle_id": "veh-07",
+                "run_id": "carla-1",
+                "ts": datetime.now(UTC).isoformat(),
+                "channel": "heartbeat",
+                "data": {},
+            },
+        ).status_code
+        == 403
+    )

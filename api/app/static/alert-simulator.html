@@ -174,6 +174,16 @@
         </select>
       </div>
       <div class="field">
+        <label for="confidence">AI Confidence <span class="muted">(optional, 0.00–1.00)</span></label>
+        <input id="confidence" type="number" min="0" max="1" step="0.01" placeholder="e.g. 0.92" style="width:100%;font:inherit;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--text);">
+      </div>
+      <div class="field">
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+          <input id="attach-evidence" type="checkbox" checked>
+          <span>Attach vehicle sample audio clip (.wav) and camera frame (.svg)</span>
+        </label>
+      </div>
+      <div class="field">
         <label for="description">Description <span class="muted">(optional)</span></label>
         <textarea id="description" maxlength="500" placeholder="Optional context or incident notes…"></textarea>
       </div>
@@ -593,6 +603,14 @@ $("alert-form").addEventListener("submit", async (e) => {
   const alertType = $("alert-type").value;
   const severity = $("severity").value;
   const description = $("description").value.trim();
+  const confidenceRaw = $("confidence").value.trim();
+  const confidence = confidenceRaw === "" ? null : Number(confidenceRaw);
+  const evidence = $("attach-evidence").checked
+    ? {
+        audio: `${state.tenant}/run-demo/${vehicleId}/audio/clip-0001.wav`,
+        frame: `${state.tenant}/run-demo/${vehicleId}/camera/frame-0001.svg`,
+      }
+    : null;
 
   if (!vehicleId || !alertType || !severity) {
     showFeedback("error", "Please select a vehicle, alert type, and severity.");
@@ -610,6 +628,8 @@ $("alert-form").addEventListener("submit", async (e) => {
         alert_type: alertType,
         severity,
         description: description || null,
+        confidence,
+        evidence,
       }),
     });
     $("description").value = "";

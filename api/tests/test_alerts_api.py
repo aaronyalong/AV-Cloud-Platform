@@ -11,7 +11,7 @@ from avdata.alerts import (
     ALERT_STATUS_FALSE_ALARM,
     ALERT_STATUS_RESOLVED,
 )
-from avdata.mongo import ALERTS, TenantDocuments
+from avdata.mongo import ALERT_RULES, ALERTS, TenantDocuments
 
 ACME = {"X-Tenant-Id": "t-acme"}
 BETA = {"X-Tenant-Id": "t-beta"}
@@ -23,6 +23,7 @@ def clean_alerts(seeded, mongo_url):
         client = avmongo.connect(mongo_url)
         try:
             await client["av_test"][ALERTS].delete_many({})
+            await client["av_test"][ALERT_RULES].delete_many({})
         finally:
             await client.close()
 
@@ -56,7 +57,11 @@ def test_alert_catalog_exposes_supported_types(client):
     assert categories == {
         "Vehicle Security": ["Glass Break-in Detected", "Vehicle Alarm Triggered"],
         "Events": ["Collision Detected", "Harsh Braking"],
-        "Emergency Audio": ["Emergency Audio Detected"],
+        "Emergency Audio": [
+            "Emergency Audio Detected",
+            "Passenger Sound Detected",
+            "Animal Sound Detected",
+        ],
         "Connectivity": ["Vehicle Disconnected"],
         "Vehicle Health": ["Low Tire Pressure", "Low Battery", "Low Fuel"],
     }
@@ -440,3 +445,101 @@ def test_frontend_pages_include_dashboard_management_and_simulator(client):
     assert "openAlertDetail" in simulator.text
     assert 'id="alert-modal"' in simulator.text
     assert "/api/v1/alerts" in simulator.text
+
+
+def test_create_alert_with_evidence_confidence_and_filters(client):
+    audio_key = "t-acme/run-demo/veh-07/audio/clip-0001.wav"
+    created = client.post(
+        "/api/v1/alerts",
+        headers=ACME,
+        json={
+            "vehicle_id": "veh-07",
+            "alert_type": "Animal Sound Detected",
+            "severity": "medium",
+            "confidence": 0.91,
+            "model_version": "yamnet-local-v1",
+            "evidence": {"audio": audio_key},
+        },
+    )
+    assert created.status_code == 201
+    alert = created.json()
+    assert alert["evidence"] == {"audio": audio_key}
+    assert alert["confidence"] == 0.91
+    assert alert["model_version"] == "yamnet-local-v1"
+
+    bad_evidence = client.post(
+        "/api/v1/alerts",
+        headers=ACME,
+        json={
+            "vehicle_id": "veh-07",
+            "alert_type": "Animal Sound Detected",
+            "severity": "medium",
+            "evidence": {"audio": "t-beta/run-demo/veh-01/audio/clip.wav"},
+        },
+    )
+    assert bad_evidence.status_code == 422
+
+    by_cat = client.get(
+        "/api/v1/alerts",
+        params={"category": "Emergency Audio", "severity": "medium"},
+        headers=ACME,
+    )
+    assert by_cat.status_code == 200
+    assert [a["alert_id"] for a in by_cat.json()["alerts"]] == [alert["alert_id"]]
+    assert (
+        client.get(
+            "/api/v1/alerts", params={"category": "Bogus"}, headers=ACME
+        ).status_code
+        == 422
+    )
+
+
+def test_assignee_strict_transitions_and_alert_preferences(client):
+    created = client.post(
+        "/api/v1/alerts",
+        headers=ACME,
+        json={
+            "vehicle_id": "veh-07",
+            "alert_type": "Passenger Sound Detected",
+            "severity": "high",
+        },
+    ).json()
+    aid = created["alert_id"]
+
+    resolved = client.patch(
+        f"/api/v1/alerts/{aid}",
+        headers=ACME,
+        json={
+            "status": "RESOLVED",
+            "assignee": "operator-1",
+            "note": "Checked cabin",
+            "strict": True,
+        },
+    )
+    assert resolved.status_code == 200
+    assert resolved.json()["assignee"] == "operator-1"
+
+    # Strict mode blocks reopening a terminal alert.
+    reopen = client.patch(
+        f"/api/v1/alerts/{aid}",
+        headers=ACME,
+        json={"status": "ACTIVE", "strict": True},
+    )
+    assert reopen.status_code == 409
+
+    # Preferences stay tenant-scoped.
+    updated_prefs = client.put(
+        "/api/v1/alerts/preferences",
+        headers=ACME,
+        json={
+            "enabled_types": {"Animal Sound Detected": False},
+            "min_confidence": {"Emergency Audio Detected": 0.75},
+        },
+    )
+    assert updated_prefs.status_code == 200
+    assert updated_prefs.json()["enabled_types"]["Animal Sound Detected"] is False
+    assert updated_prefs.json()["min_confidence"]["Emergency Audio Detected"] == 0.75
+
+    beta_prefs = client.get("/api/v1/alerts/preferences", headers=BETA).json()
+    assert beta_prefs["enabled_types"]["Animal Sound Detected"] is True
+    assert beta_prefs["min_confidence"]["Emergency Audio Detected"] == 0.0

@@ -9,10 +9,12 @@ from avdata.alerts import (
     ALERT_STATUS_ACTIVE,
     ALERT_STATUS_FALSE_ALARM,
     ALERT_STATUS_RESOLVED,
+    AlertConflict,
     alert_catalog,
     is_active_alert_status,
     normalize_alert_status,
     resolve_alert_type,
+    validate_status_transition,
 )
 
 
@@ -32,6 +34,8 @@ def test_catalog_contains_all_supported_categories_and_types():
         ],
         "Emergency Audio": [
             "Emergency Audio Detected",
+            "Passenger Sound Detected",
+            "Animal Sound Detected",
         ],
         "Connectivity": [
             "Vehicle Disconnected",
@@ -77,3 +81,13 @@ def test_active_status_helpers():
     with pytest.raises(ValueError, match="unsupported alert status"):
         normalize_alert_status("unknown")
     assert len(alert_catalog()["categories"]) == 5
+
+
+def test_strict_status_transition_validation():
+    validate_status_transition(ALERT_STATUS_ACTIVE, ALERT_STATUS_ACKNOWLEDGED)
+    validate_status_transition(ALERT_STATUS_ACKNOWLEDGED, ALERT_STATUS_RESOLVED)
+    validate_status_transition(ALERT_STATUS_RESOLVED, ALERT_STATUS_RESOLVED)
+    with pytest.raises(AlertConflict, match="cannot transition"):
+        validate_status_transition(ALERT_STATUS_RESOLVED, ALERT_STATUS_ACTIVE)
+    with pytest.raises(AlertConflict, match="cannot transition"):
+        validate_status_transition(ALERT_STATUS_FALSE_ALARM, ALERT_STATUS_ACKNOWLEDGED)

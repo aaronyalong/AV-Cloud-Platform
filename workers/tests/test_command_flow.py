@@ -124,3 +124,21 @@ def test_pull_over_stops_vehicle_then_it_resumes():
     for _ in range(int(COMMAND_HOLD_S * 2)):  # past the hold
         vehicle.step(0.5)
     assert vehicle.speed_kmh > 0
+
+
+async def test_stale_sent_commands_expire_on_downlink_poll(worker):
+    command_id = await send_command(worker)
+    async with tenant_transaction(worker.engine, "t-acme") as conn:
+        await conn.execute(
+            text(
+                "UPDATE vehicle_command SET sent_at = now() - interval '90 seconds'"
+                " WHERE command_id = :id"
+            ),
+            {"id": command_id},
+        )
+    downlink = CommandDownlink(
+        worker.engine, Simulator(InProcessQueue(), run_id="r1"), ["t-acme"]
+    )
+    assert await downlink.poll_once() == 0
+    status, acked_at = await command_state(worker, command_id)
+    assert (status, acked_at) == ("EXPIRED", None)

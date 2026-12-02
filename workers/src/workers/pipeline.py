@@ -69,6 +69,15 @@ async def log_stats(worker: IngestWorker) -> None:
         logger.info("Ingest totals: %s", dict(sorted(worker.stats.items())))
 
 
+async def monitor_connectivity(worker: IngestWorker, tenant_ids: list[str]) -> None:
+    while True:
+        try:
+            await worker.check_connectivity_alerts(tenant_ids)
+        except Exception:
+            logger.exception("Connectivity alert check failed")
+        await asyncio.sleep(STATS_INTERVAL_S)
+
+
 async def main() -> None:
     args = parse_args()
     engine = create_async_engine(require_env("APP_DATABASE_URL"))
@@ -97,6 +106,9 @@ async def main() -> None:
     )
     worker_task = asyncio.create_task(worker.run(queue))
     stats_task = asyncio.create_task(log_stats(worker))
+    connectivity_task = asyncio.create_task(
+        monitor_connectivity(worker, list(DEMO_FLEET))
+    )
     sim_task = asyncio.create_task(simulator.run())
     downlink = CommandDownlink(engine, simulator, list(DEMO_FLEET))
     downlink_task = asyncio.create_task(downlink.run())
@@ -106,10 +118,14 @@ async def main() -> None:
     try:
         await stopping.wait()
     finally:
-        for task in (sim_task, downlink_task, sensor_task):
+        for task in (sim_task, downlink_task, sensor_task, connectivity_task):
             task.cancel()
         await asyncio.gather(
-            sim_task, downlink_task, sensor_task, return_exceptions=True
+            sim_task,
+            downlink_task,
+            sensor_task,
+            connectivity_task,
+            return_exceptions=True,
         )
         await simulator.disconnect()
         await queue.drain()

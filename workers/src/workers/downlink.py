@@ -30,10 +30,16 @@ class CommandDownlink:
 
     async def poll_once(self) -> int:
         """Deliver commands sent in the last 2 minutes that haven't been delivered.
-        Older SENT commands (from earlier runs) are left alone."""
+        Older SENT commands are expired once past the 60-second window."""
         count = 0
         for tenant_id in self.tenant_ids:
             async with tenant_transaction(self.engine, tenant_id) as conn:
+                await conn.execute(
+                    text(
+                        "UPDATE vehicle_command SET status = 'EXPIRED'"
+                        " WHERE status = 'SENT' AND sent_at <= now() - interval '60 seconds'"
+                    )
+                )
                 rows = (
                     await conn.execute(
                         text(

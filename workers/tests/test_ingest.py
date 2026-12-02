@@ -186,3 +186,70 @@ async def test_open_alert_suppresses_repeats_until_resolved(worker):
 async def test_other_event_types_raise_no_alert(worker):
     assert await worker.handle(message("event", data={"type": "door_open"})) == "event"
     assert await alerts(worker) == []
+
+
+async def test_audio_and_security_events_raise_alerts_respecting_preferences(worker):
+    docs = TenantDocuments(worker.mongo_db, "t-acme")
+    await docs.update_alert_preferences(
+        enabled_types={"Animal Sound Detected": False},
+        min_confidence={"Emergency Audio Detected": 0.8},
+    )
+
+    # Below confidence cutoff: event is stored, alert is suppressed.
+    low_conf = message(
+        "event",
+        data={"type": "emergency_audio", "severity": "high", "confidence": 0.4},
+    )
+    assert await worker.handle(low_conf) == "event"
+    assert await alerts(worker) == []
+
+    # Disabled type: suppressed.
+    disabled = message(
+        "event",
+        data={"type": "animal_sound", "severity": "medium", "confidence": 0.99},
+    )
+    assert await worker.handle(disabled) == "event"
+    assert await alerts(worker) == []
+
+    # Valid passenger sound with evidence passes and records metadata.
+    audio_key = "t-acme/r1/veh-07/audio/clip.wav"
+    valid = message(
+        "event",
+        data={
+            "type": "passenger_sound",
+            "severity": "high",
+            "confidence": 0.92,
+            "model_version": "audio-v1",
+            "evidence": {"audio": audio_key, "frame": "t-beta/r1/veh-01/camera/bad.jpg"},
+        },
+    )
+    assert await worker.handle(valid) == "event"
+    (alert,) = await alerts(worker)
+    assert alert["alert_type"] == "Passenger Sound Detected"
+    assert alert["confidence"] == 0.92
+    assert alert["model_version"] == "audio-v1"
+    assert alert["evidence"] == {"audio": audio_key}
+
+
+async def test_connectivity_monitor_raises_and_resolves_disconnect_alert(worker):
+    stale_ts = datetime.now(UTC) - timedelta(seconds=120)
+    await worker.handle(message("heartbeat", ts=stale_ts))
+    assert await worker.check_connectivity_alerts(["t-acme"]) == 1
+
+    open_alerts = await TenantDocuments(worker.mongo_db, "t-acme").alerts(
+        vehicle_id="veh-07", active_only=True
+    )
+    assert [a["alert_type"] for a in open_alerts] == ["Vehicle Disconnected"]
+
+    # Repeated poll does not duplicate while still offline.
+    assert await worker.check_connectivity_alerts(["t-acme"]) == 0
+
+    # Fresh heartbeat resolves the disconnect alert.
+    await worker.handle(message("heartbeat", ts=datetime.now(UTC)))
+    await worker.check_connectivity_alerts(["t-acme"])
+    assert (
+        await TenantDocuments(worker.mongo_db, "t-acme").alerts(
+            vehicle_id="veh-07", active_only=True
+        )
+        == []
+    )

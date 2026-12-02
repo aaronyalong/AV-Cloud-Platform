@@ -22,6 +22,7 @@ from app.routes import (
     dashboard,
     devices,
     health,
+    ingest,
     media,
     statistics,
     system,
@@ -55,6 +56,7 @@ app.include_router(vehicles.router)
 app.include_router(dashboard.router)
 app.include_router(alerts.router)
 app.include_router(commands.router)
+app.include_router(ingest.router)
 app.include_router(media.router)
 app.include_router(devices.router)
 app.include_router(statistics.router)

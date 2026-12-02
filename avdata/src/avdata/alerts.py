@@ -47,6 +47,30 @@ def normalize_alert_status(status: str) -> str:
     return resolved
 
 
+# Strict workflow transitions used when callers opt into guarded updates.
+STRICT_TRANSITIONS: dict[str, set[str]] = {
+    ALERT_STATUS_ACTIVE: {ALERT_STATUS_ACKNOWLEDGED, ALERT_STATUS_RESOLVED, ALERT_STATUS_FALSE_ALARM},
+    "OCCURRED": {ALERT_STATUS_ACKNOWLEDGED, ALERT_STATUS_RESOLVED, ALERT_STATUS_FALSE_ALARM},
+    "REPORTED": {ALERT_STATUS_ACKNOWLEDGED, ALERT_STATUS_RESOLVED, ALERT_STATUS_FALSE_ALARM},
+    "OPEN": {ALERT_STATUS_ACKNOWLEDGED, ALERT_STATUS_RESOLVED, ALERT_STATUS_FALSE_ALARM},
+    "DISPATCHED": {ALERT_STATUS_ACKNOWLEDGED, ALERT_STATUS_RESOLVED, ALERT_STATUS_FALSE_ALARM},
+    ALERT_STATUS_ACKNOWLEDGED: {ALERT_STATUS_RESOLVED, ALERT_STATUS_FALSE_ALARM},
+    ALERT_STATUS_RESOLVED: set(),
+    ALERT_STATUS_FALSE_ALARM: set(),
+}
+
+
+def validate_status_transition(current_status: str, next_status: str) -> None:
+    """Reject backward or post-terminal transitions when strict mode is requested."""
+    if current_status == next_status:
+        return
+    allowed = STRICT_TRANSITIONS.get(current_status)
+    if allowed is not None and next_status not in allowed:
+        raise AlertConflict(
+            f"cannot transition alert from {current_status} to {next_status}"
+        )
+
+
 ALERT_CATALOG: tuple[dict, ...] = (
     {
         "category": "Vehicle Security",
@@ -80,6 +104,14 @@ ALERT_CATALOG: tuple[dict, ...] = (
             {
                 "type": "Emergency Audio Detected",
                 "label": "Emergency Audio Detected (siren, screaming, or crash sound)",
+            },
+            {
+                "type": "Passenger Sound Detected",
+                "label": "Passenger Sound Detected (screaming, crying, or distress)",
+            },
+            {
+                "type": "Animal Sound Detected",
+                "label": "Animal Sound Detected (dog barking or animal in cabin)",
             },
         ),
     },

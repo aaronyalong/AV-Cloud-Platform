@@ -175,7 +175,13 @@ class Simulator:
             sample = vehicle.step(TELEMETRY_INTERVAL_S)
             await self.send(vehicle, "telemetry", sample)
             if vehicle.collides and now >= next_event:
-                await self.send(vehicle, "event", collision_event(sample))
+                event = collision_event(sample)
+                if self.run_id == "run-demo":
+                    event["evidence"] = {
+                        "frame": f"{vehicle.tenant_id}/{self.run_id}/{vehicle.vehicle_id}/camera/frame-0001.svg",
+                        "audio": f"{vehicle.tenant_id}/{self.run_id}/{vehicle.vehicle_id}/audio/clip-0001.wav",
+                    }
+                await self.send(vehicle, "event", event)
                 next_event += EVENT_INTERVAL_S
             await asyncio.sleep(TELEMETRY_INTERVAL_S)
 

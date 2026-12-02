@@ -8,7 +8,11 @@ tenant's transaction.
 """
 
 import asyncio
+import io
+import math
 import os
+import struct
+import wave
 from pathlib import Path
 
 from sqlalchemy import text
@@ -82,8 +86,9 @@ async def seed_demo_fleet(owner_engine: AsyncEngine, traffic: bool = False) -> N
                 await seed_sensors(conn, tenant_id, vehicle_id)
 
 
-# One camera frame per demo vehicle, so download links have something to serve.
+# One camera frame and one audio clip per demo vehicle for local media previews.
 SAMPLE_FRAME_KEY = "{tenant_id}/run-demo/{vehicle_id}/camera/frame-0001.svg"
+SAMPLE_AUDIO_KEY = "{tenant_id}/run-demo/{vehicle_id}/audio/clip-0001.wav"
 SAMPLE_FRAME_SVG = """<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360">
 <rect width="640" height="360" fill="#1d2330"/>
 <text x="320" y="170" fill="#e6e9ee" font-family="sans-serif" font-size="32" text-anchor="middle">{vehicle_id} camera</text>
@@ -92,18 +97,47 @@ SAMPLE_FRAME_SVG = """<svg xmlns="http://www.w3.org/2000/svg" width="640" height
 """
 
 
+def _sample_wav_bytes(seconds: float = 2.0, rate: int = 16000) -> bytes:
+    """Synthesize a short sweeping-siren 16-bit mono WAV clip using stdlib only."""
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(rate)
+        frames = bytearray()
+        for idx in range(int(seconds * rate)):
+            t = idx / rate
+            freq = 680.0 + 360.0 * math.sin(2.0 * math.pi * 0.6 * t)
+            sample = int(10000 * math.sin(2.0 * math.pi * freq * t))
+            frames += struct.pack("<h", sample)
+        wav.writeframes(bytes(frames))
+    return buf.getvalue()
+
+
 def seed_demo_media(media_dir: Path) -> list[str]:
-    """Write the sample frames (local stand-in for S3). Returns their keys."""
+    """Write sample frames and audio clips (local stand-in for S3)."""
     keys = []
-    for tenant_id, (_, vehicles) in DEMO_FLEET.items():
+    wav_bytes = _sample_wav_bytes()
+    for tenant_id, (_, demo_vehicles) in DEMO_FLEET.items():
+        vehicles = demo_vehicles + TRAFFIC_FLEET.get(tenant_id, [])
         for vehicle_id, _ in vehicles:
-            key = SAMPLE_FRAME_KEY.format(tenant_id=tenant_id, vehicle_id=vehicle_id)
-            path = media_dir / key
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(
+            frame_key = SAMPLE_FRAME_KEY.format(
+                tenant_id=tenant_id, vehicle_id=vehicle_id
+            )
+            frame_path = media_dir / frame_key
+            frame_path.parent.mkdir(parents=True, exist_ok=True)
+            frame_path.write_text(
                 SAMPLE_FRAME_SVG.format(tenant_id=tenant_id, vehicle_id=vehicle_id)
             )
-            keys.append(key)
+            keys.append(frame_key)
+
+            audio_key = SAMPLE_AUDIO_KEY.format(
+                tenant_id=tenant_id, vehicle_id=vehicle_id
+            )
+            audio_path = media_dir / audio_key
+            audio_path.parent.mkdir(parents=True, exist_ok=True)
+            audio_path.write_bytes(wav_bytes)
+            keys.append(audio_key)
     return keys
 
 

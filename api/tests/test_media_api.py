@@ -64,3 +64,28 @@ def test_link_for_missing_file_is_404(media_client):
 
 def test_link_requires_tenant_header(media_client):
     assert link(media_client, KEY, headers={}).status_code == 401
+
+
+def test_upload_media_then_download_with_signed_link(media_client):
+    audio_key = "t-acme/r1/veh-07/audio/siren.wav"
+    up = media_client.put(
+        "/api/v1/media/upload",
+        params={"key": audio_key},
+        headers=ACME,
+        content=b"RIFFwavdata",
+    )
+    assert up.status_code == 201
+    assert up.json() == {"key": audio_key, "size_bytes": 11}
+
+    url = link(media_client, audio_key).json()["url"]
+    assert media_client.get(url).content == b"RIFFwavdata"
+
+    assert (
+        media_client.put(
+            "/api/v1/media/upload",
+            params={"key": audio_key},
+            headers=BETA,
+            content=b"x",
+        ).status_code
+        == 404
+    )

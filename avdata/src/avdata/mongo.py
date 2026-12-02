@@ -15,6 +15,7 @@ from pymongo.errors import DuplicateKeyError
 
 from avdata.alerts import (
     ACTIVE_ALERT_STATUSES,
+    ALERT_CATALOG,
     ALERT_SEVERITIES,
     ALERT_STATUS_ACTIVE,
     ALERT_STATUSES,
@@ -22,12 +23,14 @@ from avdata.alerts import (
     AlertConflict,
     normalize_alert_status,
     resolve_alert_type,
+    validate_status_transition,
 )
 from avdata.messages import Envelope
 
 TELEMETRY = "telemetry"
 EVENTS = "events"
 ALERTS = "alerts"
+ALERT_RULES = "alert_rules"
 
 TELEMETRY_RETENTION = timedelta(days=90)
 EVENT_RETENTION = timedelta(days=365)
@@ -252,6 +255,10 @@ class TenantDocuments:
         source: str = "simulator",
         created_at: datetime | None = None,
         alert_id: str | None = None,
+        evidence: dict[str, str] | None = None,
+        confidence: float | None = None,
+        model_version: str | None = None,
+        assignee: str | None = None,
     ) -> dict:
         """Create and store a tenant-scoped alert."""
         if not vehicle_id:
@@ -262,9 +269,14 @@ class TenantDocuments:
             raise ValueError(f"unsupported severity: {severity!r}")
         if status not in ALERT_STATUSES:
             raise ValueError(f"unsupported alert status: {status!r}")
+        if confidence is not None and not (0.0 <= confidence <= 1.0):
+            raise ValueError("confidence must be between 0.0 and 1.0")
 
         cleaned_description = (
             description.strip() or None if description is not None else None
+        )
+        cleaned_assignee = (
+            assignee.strip() or None if assignee is not None else None
         )
         aid = alert_id or str(uuid.uuid4())
         ts = created_at or datetime.now(UTC)
@@ -285,6 +297,14 @@ class TenantDocuments:
             "version": 1,
             "history": [{"at": ts, "status": status, "source": source}],
         }
+        if evidence:
+            doc["evidence"] = dict(evidence)
+        if confidence is not None:
+            doc["confidence"] = round(float(confidence), 4)
+        if model_version is not None:
+            doc["model_version"] = model_version
+        if cleaned_assignee is not None:
+            doc["assignee"] = cleaned_assignee
         await self._db[ALERTS].insert_one(doc)
         return _format_alert(doc)
 
@@ -293,6 +313,8 @@ class TenantDocuments:
         *,
         vehicle_id: str | None = None,
         status: str | None = None,
+        severity: str | None = None,
+        category: str | None = None,
         active_only: bool = False,
         limit: int = 100,
     ) -> list[dict]:
@@ -300,6 +322,10 @@ class TenantDocuments:
         query: dict = {"tenant_id": self.tenant_id}
         if vehicle_id:
             query["vehicle_id"] = vehicle_id
+        if severity is not None:
+            query["severity"] = severity
+        if category is not None:
+            query["category"] = category
 
         # active_only restricts to unresolved statuses; RESOLVED and FALSE_ALARM are excluded.
         if status is not None and active_only:
@@ -345,16 +371,21 @@ class TenantDocuments:
         *,
         expected_version: int | None = None,
         note: str | None = None,
+        assignee: str | None = None,
+        strict: bool = False,
+        source: str = "api",
     ) -> dict | None:
         """Atomically keep status, first response times and history together.
 
-        Version is optional for existing clients. Same-status retries are no-ops.
-        Legacy documents without version/history remain readable and updatable.
+        Version is optional for existing clients. Same-status retries are no-ops
+        unless an assignee change is included. Legacy documents without
+        version/history remain readable and updatable.
         """
         if not alert_id:
             return None
 
         normalized = normalize_alert_status(status)
+        cleaned_assignee = assignee.strip() or None if assignee is not None else None
         key = {"_id": f"{self.tenant_id}:{alert_id}", "tenant_id": self.tenant_id}
         for _ in range(3):
             current = await self._db[ALERTS].find_one(key)
@@ -363,14 +394,30 @@ class TenantDocuments:
             version = current.get("version", 0)
             if expected_version is not None and version != expected_version:
                 raise AlertConflict("Alert changed; refresh and retry")
-            if current["status"] == normalized:
+            if strict:
+                validate_status_transition(current["status"], normalized)
+            assignee_changed = (
+                assignee is not None and cleaned_assignee != current.get("assignee")
+            )
+            if current["status"] == normalized and not assignee_changed:
                 return _format_alert(current)
             now = datetime.now(UTC)
-            changes = {"status": normalized, "updated_at": now}
+            changes: dict = {"status": normalized, "updated_at": now}
+            if assignee is not None:
+                changes["assignee"] = cleaned_assignee
             if normalized == "ACKNOWLEDGED" and not current.get("ack_at"):
                 changes["ack_at"] = now
             if normalized in RESOLVED_ALERT_STATUSES and not current.get("resolved_at"):
                 changes["resolved_at"] = now
+            history_entry: dict = {
+                "at": now,
+                "from_status": current["status"],
+                "status": normalized,
+                "source": source,
+                "note": note,
+            }
+            if assignee is not None:
+                history_entry["assignee"] = cleaned_assignee
             doc = await self._db[ALERTS].find_one_and_update(
                 {
                     **key,
@@ -379,15 +426,7 @@ class TenantDocuments:
                 {
                     "$set": changes,
                     "$inc": {"version": 1},
-                    "$push": {
-                        "history": {
-                            "at": now,
-                            "from_status": current["status"],
-                            "status": normalized,
-                            "source": "api",
-                            "note": note,
-                        }
-                    },
+                    "$push": {"history": history_entry},
                 },
                 return_document=ReturnDocument.AFTER,
             )
@@ -476,6 +515,86 @@ class TenantDocuments:
         cursor = await self._db[ALERTS].aggregate(pipeline)
         return {doc["_id"]: int(doc["count"]) async for doc in cursor}
 
+    async def get_alert_preferences(self) -> dict:
+        """Per-tenant alert subscriptions and minimum confidence thresholds."""
+        all_types = [
+            entry["type"] for group in ALERT_CATALOG for entry in group["types"]
+        ]
+        defaults = {
+            "enabled_types": {alert_type: True for alert_type in all_types},
+            "min_confidence": {alert_type: 0.0 for alert_type in all_types},
+        }
+        stored = await self._db[ALERT_RULES].find_one(
+            {"_id": self.tenant_id, "tenant_id": self.tenant_id}
+        )
+        if not stored:
+            return {"tenant_id": self.tenant_id, **defaults, "updated_at": None}
+        enabled = {**defaults["enabled_types"], **stored.get("enabled_types", {})}
+        thresholds = {
+            **defaults["min_confidence"],
+            **stored.get("min_confidence", {}),
+        }
+        return {
+            "tenant_id": self.tenant_id,
+            "enabled_types": enabled,
+            "min_confidence": thresholds,
+            "updated_at": stored.get("updated_at"),
+        }
+
+    async def update_alert_preferences(
+        self,
+        *,
+        enabled_types: dict[str, bool] | None = None,
+        min_confidence: dict[str, float] | None = None,
+    ) -> dict:
+        """Validate and persist per-tenant alert type toggles and confidence cutoffs."""
+        current = await self.get_alert_preferences()
+        next_enabled = dict(current["enabled_types"])
+        next_thresholds = dict(current["min_confidence"])
+
+        if enabled_types:
+            for raw_type, flag in enabled_types.items():
+                _, canonical = resolve_alert_type(raw_type)
+                next_enabled[canonical] = bool(flag)
+        if min_confidence:
+            for raw_type, threshold in min_confidence.items():
+                _, canonical = resolve_alert_type(raw_type)
+                value = float(threshold)
+                if not (0.0 <= value <= 1.0):
+                    raise ValueError("min_confidence values must be between 0.0 and 1.0")
+                next_thresholds[canonical] = round(value, 4)
+
+        now = datetime.now(UTC)
+        await self._db[ALERT_RULES].update_one(
+            {"_id": self.tenant_id, "tenant_id": self.tenant_id},
+            {
+                "$set": {
+                    "tenant_id": self.tenant_id,
+                    "enabled_types": next_enabled,
+                    "min_confidence": next_thresholds,
+                    "updated_at": now,
+                }
+            },
+            upsert=True,
+        )
+        return {
+            "tenant_id": self.tenant_id,
+            "enabled_types": next_enabled,
+            "min_confidence": next_thresholds,
+            "updated_at": now,
+        }
+
+    async def is_alert_enabled(
+        self, alert_type: str, confidence: float | None = None
+    ) -> bool:
+        """True when this tenant accepts the alert type and meets its confidence floor."""
+        _, canonical = resolve_alert_type(alert_type)
+        prefs = await self.get_alert_preferences()
+        if not prefs["enabled_types"].get(canonical, True):
+            return False
+        threshold = prefs["min_confidence"].get(canonical, 0.0)
+        return confidence is None or confidence >= threshold
+
 
 def _format_alert(doc: dict) -> dict:
     return {
@@ -488,6 +607,10 @@ def _format_alert(doc: dict) -> dict:
         "status": doc["status"],
         "description": doc.get("description"),
         "source": doc.get("source"),
+        "evidence": doc.get("evidence"),
+        "confidence": doc.get("confidence"),
+        "model_version": doc.get("model_version"),
+        "assignee": doc.get("assignee"),
         "created_at": doc["created_at"],
         "version": doc.get("version", 0),
         "history": doc.get("history", []),
