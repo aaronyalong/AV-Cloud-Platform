@@ -109,7 +109,7 @@ Open **Sign in** in the navigation (or `/login`) and pick a demo user. The page 
 | Fleet operator | Respond to alerts, command vehicles, manage sensors, create test alerts, export statistics |
 | Support staff | Respond to alerts and view statistics |
 | AI engineer | View, create test alerts, export statistics |
-| Vehicle owner | View only |
+| Vehicle owner | View only, and only the vehicles they own. The demo owner owns `veh-07`. |
 
 Signed out, every page works as before with the tenant picker. To make sign-in mandatory, set `AUTH_REQUIRED=true` in `.env`; a signed-out visit then goes to the sign-in page. The rules are in one table in `api/app/auth.py`. An external vehicle agent signs in as `edge-agent@example.com` through `POST /api/v1/auth/login`.
 
@@ -160,7 +160,7 @@ Things to know:
 
 ## Not built yet
 
-- **Real sign-in:** the demo users have no passwords, and signed-out callers can still name any tenant in a header unless `AUTH_REQUIRED` is set. Vehicle owners see their whole tenant, not only their own vehicle, and pages don't yet hide the buttons a role can't use (the API refuses them).
+- **Real sign-in:** the demo users have no passwords, and signed-out callers can still name any tenant in a header unless `AUTH_REQUIRED` is set. Pages don't yet hide the buttons a role can't use (the API refuses them).
 - **CARLA:** the vehicles are simulated in Python.
 - **Sound-based detection:** alerts come from vehicle events or the alert simulator, not from an audio model.
 - **Managed AWS services:** IoT Core, SQS, S3, Cognito, and DocumentDB are replaced by the local stand-ins above.

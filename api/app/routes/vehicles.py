@@ -13,6 +13,7 @@ from avdata.connectivity import connectivity_status
 from avdata.messages import TELEMETRY_FIELDS
 from avdata.mongo import TenantDocuments
 from avdata.postgres import tenant_transaction
+from avdata.scope import in_scope, vehicle_scope
 
 router = APIRouter(prefix="/api/v1", tags=["vehicles"])
 
@@ -39,8 +40,10 @@ async def vehicles_with_status(
     """The tenant's vehicles (or one of them) with connectivity status.
 
     Statuses use the database clock, and the page shows "ago" relative to
-    as_of, so a skewed browser clock can't disagree with the status.
+    as_of, so a skewed browser clock can't disagree with the status. A caller
+    limited to some vehicles, such as a vehicle owner, gets only those.
     """
+    scope = vehicle_scope()
     as_of = await conn.scalar(text("SELECT now()"))
     rows = (
         await conn.execute(
@@ -50,10 +53,14 @@ async def vehicles_with_status(
                 FROM vehicle v
                 JOIN tenant t USING (tenant_id)
                 LEFT JOIN iot_device d USING (tenant_id, vehicle_id)
-                WHERE CAST(:vehicle_id AS text) IS NULL OR v.vehicle_id = :vehicle_id
+                WHERE (CAST(:vehicle_id AS text) IS NULL OR v.vehicle_id = :vehicle_id)
+                  AND (CAST(:scope AS text[]) IS NULL OR v.vehicle_id = ANY(:scope))
                 ORDER BY v.vehicle_id
             """),
-            {"vehicle_id": vehicle_id},
+            {
+                "vehicle_id": vehicle_id,
+                "scope": None if scope is None else sorted(scope),
+            },
         )
     ).mappings()
     vehicles = [
@@ -140,7 +147,10 @@ def _window(
 
 async def require_vehicle(request: Request, tenant_id: str, vehicle_id: str) -> None:
     """404 unless the vehicle exists for this tenant. Postgres RLS decides, so
-    another tenant's vehicle looks exactly like one that doesn't exist."""
+    another tenant's vehicle looks exactly like one that doesn't exist. So does
+    one outside the caller's vehicle scope."""
+    if not in_scope(vehicle_id):
+        raise HTTPException(404, "vehicle not found")
     async with tenant_transaction(request.app.state.engine, tenant_id) as conn:
         exists = await conn.scalar(
             text("SELECT 1 FROM vehicle WHERE vehicle_id = :v"), {"v": vehicle_id}

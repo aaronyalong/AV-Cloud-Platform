@@ -12,7 +12,9 @@ from avdata.mongo import ALERTS, TenantDocuments
 async def alert_statistics(
     docs: TenantDocuments, start: datetime, end: datetime, bucket: str, group_by: str
 ) -> dict:
-    match = {"tenant_id": docs.tenant_id, "created_at": {"$gte": start, "$lt": end}}
+    match = docs._scoped(
+        {"tenant_id": docs.tenant_id, "created_at": {"$gte": start, "$lt": end}}
+    )
     collection = docs._db[ALERTS]
 
     async def aggregate(stages):
@@ -150,7 +152,9 @@ async def alert_statistics(
 
 async def export_alerts(docs: TenantDocuments, start: datetime, end: datetime):
     """Stream every authorized matching row; do not reuse the paged alert list."""
-    query = {"tenant_id": docs.tenant_id, "created_at": {"$gte": start, "$lt": end}}
+    query = docs._scoped(
+        {"tenant_id": docs.tenant_id, "created_at": {"$gte": start, "$lt": end}}
+    )
     projection = {
         "_id": 0,
         **dict.fromkeys(

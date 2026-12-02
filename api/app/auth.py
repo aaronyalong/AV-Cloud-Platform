@@ -19,6 +19,10 @@ from dataclasses import dataclass
 from typing import Annotated
 
 from fastapi import Depends, Header, HTTPException, Request
+from sqlalchemy import text
+
+from avdata.postgres import tenant_transaction
+from avdata.scope import in_scope, set_vehicle_scope
 
 TOKEN_TTL_S = 8 * 3600
 
@@ -73,7 +77,7 @@ PERMISSIONS: dict[str, frozenset[str]] = {
     ),
     "support_staff": frozenset(_READ | {"alerts:act", "stats:read"}),
     "ai_engineer": frozenset(_READ | {"alerts:simulate", "stats:read", "stats:export"}),
-    "vehicle_owner": frozenset(_READ),
+    "vehicle_owner": frozenset(_READ),  # and only for the vehicles they own
     "edge_agent": frozenset({"ingest:write"}),
 }
 
@@ -199,7 +203,9 @@ async def current_tenant(
 async def enforce_permissions(
     request: Request, user: Annotated[User | None, Depends(current_user)]
 ) -> None:
-    """Applied to every route: a signed-in user may only do what their role allows."""
+    """Applied to every route: a signed-in user may only do what their role
+    allows, and a vehicle owner only for their own vehicles."""
+    set_vehicle_scope(None)
     path = request.url.path
     if not path.startswith(("/api/", "/internal/")) or path.startswith("/api/v1/auth/"):
         return
@@ -211,3 +217,26 @@ async def enforce_permissions(
         raise HTTPException(
             403, f"{ROLE_LABELS[user.role]} accounts are not allowed to do this"
         )
+    if user.role == "vehicle_owner":
+        set_vehicle_scope(await owned_vehicles(request, user))
+        named = _VEHICLE_IN_PATH.search(path)
+        for vehicle_id in (
+            named.group(1) if named else None,
+            request.query_params.get("vehicle_id"),
+        ):
+            # The same answer as for a vehicle that doesn't exist.
+            if vehicle_id is not None and not in_scope(vehicle_id):
+                raise HTTPException(404, "vehicle not found")
+
+
+_VEHICLE_IN_PATH = re.compile(r"/vehicles/([^/]+)")
+
+
+async def owned_vehicles(request: Request, user: User) -> frozenset[str]:
+    """The vehicles whose owner_user_id is this user. RLS keeps it to their tenant."""
+    async with tenant_transaction(request.app.state.engine, user.tenant_id) as conn:
+        rows = await conn.execute(
+            text("SELECT vehicle_id FROM vehicle WHERE owner_user_id = :owner"),
+            {"owner": user.email},
+        )
+        return frozenset(rows.scalars())

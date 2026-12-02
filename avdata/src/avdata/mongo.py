@@ -26,6 +26,7 @@ from avdata.alerts import (
     validate_status_transition,
 )
 from avdata.messages import Envelope
+from avdata.scope import vehicle_scope
 
 TELEMETRY = "telemetry"
 EVENTS = "events"
@@ -121,6 +122,18 @@ class TenantDocuments:
             raise ValueError("tenant_id is required")
         self._db = db
         self.tenant_id = tenant_id
+        self._vehicles = vehicle_scope()
+
+    def _scoped(self, query: dict) -> dict:
+        """Narrow a read to the request's vehicle scope, if it has one."""
+        if self._vehicles is None:
+            return query
+        wanted = query.get("vehicle_id")
+        if isinstance(wanted, str):
+            allowed = [wanted] if wanted in self._vehicles else []
+        else:
+            allowed = sorted(self._vehicles)
+        return {**query, "vehicle_id": {"$in": allowed}}
 
     def _own(self, envelope: Envelope) -> None:
         if envelope.tenant_id != self.tenant_id:
@@ -180,7 +193,9 @@ class TenantDocuments:
         if run_id:
             query["run_id"] = run_id
         samples = []
-        async for bucket in self._db[TELEMETRY].find(query, {"samples": 1}):
+        async for bucket in self._db[TELEMETRY].find(
+            self._scoped(query), {"samples": 1}
+        ):
             samples.extend(s for s in bucket["samples"] if start <= s["ts"] <= end)
         samples.sort(key=lambda s: s["ts"])
         return samples
@@ -188,7 +203,7 @@ class TenantDocuments:
     async def latest_sample(self, vehicle_id: str) -> dict | None:
         """The last sample stored in the vehicle's newest bucket, or None."""
         bucket = await self._db[TELEMETRY].find_one(
-            {"tenant_id": self.tenant_id, "vehicle_id": vehicle_id},
+            self._scoped({"tenant_id": self.tenant_id, "vehicle_id": vehicle_id}),
             {"samples": {"$slice": -1}, "msg_ids": 0},
             sort=[("bucket_start", DESCENDING)],
         )
@@ -230,7 +245,7 @@ class TenantDocuments:
             query["vehicle_id"] = vehicle_id
         if run_id:
             query["run_id"] = run_id
-        cursor = self._db[EVENTS].find(query).sort("ts", -1).limit(limit)
+        cursor = self._db[EVENTS].find(self._scoped(query)).sort("ts", -1).limit(limit)
         return [
             {
                 "event_id": doc["_id"].split(":", 1)[1],
@@ -275,9 +290,7 @@ class TenantDocuments:
         cleaned_description = (
             description.strip() or None if description is not None else None
         )
-        cleaned_assignee = (
-            assignee.strip() or None if assignee is not None else None
-        )
+        cleaned_assignee = assignee.strip() or None if assignee is not None else None
         aid = alert_id or str(uuid.uuid4())
         ts = created_at or datetime.now(UTC)
 
@@ -338,7 +351,10 @@ class TenantDocuments:
             query["status"] = {"$in": list(ACTIVE_ALERT_STATUSES)}
 
         cursor = (
-            self._db[ALERTS].find(query).sort("created_at", DESCENDING).limit(limit)
+            self._db[ALERTS]
+            .find(self._scoped(query))
+            .sort("created_at", DESCENDING)
+            .limit(limit)
         )
         return [_format_alert(doc) async for doc in cursor]
 
@@ -350,7 +366,10 @@ class TenantDocuments:
             "updated_at": {"$gte": since},
         }
         cursor = (
-            self._db[ALERTS].find(query).sort("updated_at", DESCENDING).limit(limit)
+            self._db[ALERTS]
+            .find(self._scoped(query))
+            .sort("updated_at", DESCENDING)
+            .limit(limit)
         )
         return [_format_alert(doc) async for doc in cursor]
 
@@ -360,7 +379,9 @@ class TenantDocuments:
             return None
 
         doc = await self._db[ALERTS].find_one(
-            {"_id": f"{self.tenant_id}:{alert_id}", "tenant_id": self.tenant_id}
+            self._scoped(
+                {"_id": f"{self.tenant_id}:{alert_id}", "tenant_id": self.tenant_id}
+            )
         )
         return _format_alert(doc) if doc else None
 
@@ -396,8 +417,8 @@ class TenantDocuments:
                 raise AlertConflict("Alert changed; refresh and retry")
             if strict:
                 validate_status_transition(current["status"], normalized)
-            assignee_changed = (
-                assignee is not None and cleaned_assignee != current.get("assignee")
+            assignee_changed = assignee is not None and cleaned_assignee != current.get(
+                "assignee"
             )
             if current["status"] == normalized and not assignee_changed:
                 return _format_alert(current)
@@ -448,7 +469,7 @@ class TenantDocuments:
 
     async def dashboard_records(self, since: datetime) -> tuple[list[dict], list[dict]]:
         """Thin KPI inputs without applying the UI's feed/list pagination cap."""
-        base = {"tenant_id": self.tenant_id}
+        base = self._scoped({"tenant_id": self.tenant_id})
         fields = {
             "_id": 0,
             "vehicle_id": 1,
@@ -487,10 +508,12 @@ class TenantDocuments:
         cursor = await self._db[ALERTS].aggregate(
             [
                 {
-                    "$match": {
-                        "tenant_id": self.tenant_id,
-                        "status": {"$in": list(ACTIVE_ALERT_STATUSES)},
-                    }
+                    "$match": self._scoped(
+                        {
+                            "tenant_id": self.tenant_id,
+                            "status": {"$in": list(ACTIVE_ALERT_STATUSES)},
+                        }
+                    )
                 },
                 {
                     "$group": {
@@ -505,10 +528,12 @@ class TenantDocuments:
         """Unresolved/active alert count per vehicle for this tenant."""
         pipeline = [
             {
-                "$match": {
-                    "tenant_id": self.tenant_id,
-                    "status": {"$in": list(ACTIVE_ALERT_STATUSES)},
-                }
+                "$match": self._scoped(
+                    {
+                        "tenant_id": self.tenant_id,
+                        "status": {"$in": list(ACTIVE_ALERT_STATUSES)},
+                    }
+                )
             },
             {"$group": {"_id": "$vehicle_id", "count": {"$sum": 1}}},
         ]
@@ -561,7 +586,9 @@ class TenantDocuments:
                 _, canonical = resolve_alert_type(raw_type)
                 value = float(threshold)
                 if not (0.0 <= value <= 1.0):
-                    raise ValueError("min_confidence values must be between 0.0 and 1.0")
+                    raise ValueError(
+                        "min_confidence values must be between 0.0 and 1.0"
+                    )
                 next_thresholds[canonical] = round(value, 4)
 
         now = datetime.now(UTC)

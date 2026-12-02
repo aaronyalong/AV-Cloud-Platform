@@ -46,6 +46,13 @@ TRAFFIC_FLEET: dict[str, list[tuple[str, str]]] = {
 }
 
 
+# (tenant_id, vehicle_id) -> the user who owns the vehicle. A signed-in vehicle
+# owner sees only their own vehicles; the address matches the API's demo owner.
+VEHICLE_OWNERS: dict[tuple[str, str], str] = {
+    ("t-acme", "veh-07"): "owner@example.com",
+}
+
+
 def device_id(vehicle_id: str) -> str:
     return f"dev-{vehicle_id}"
 
@@ -84,6 +91,18 @@ async def seed_demo_fleet(owner_engine: AsyncEngine, traffic: bool = False) -> N
                 )
 
                 await seed_sensors(conn, tenant_id, vehicle_id)
+                # An UPDATE, so vehicles seeded before owners existed get one too.
+                await conn.execute(
+                    text(
+                        "UPDATE vehicle SET owner_user_id = :owner"
+                        " WHERE vehicle_id = :v"
+                        " AND owner_user_id IS DISTINCT FROM :owner"
+                    ),
+                    {
+                        "v": vehicle_id,
+                        "owner": VEHICLE_OWNERS.get((tenant_id, vehicle_id)),
+                    },
+                )
 
 
 # One camera frame and one audio clip per demo vehicle for local media previews.

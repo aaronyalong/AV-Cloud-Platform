@@ -228,3 +228,67 @@ def test_every_demo_user_has_a_known_role():
         assert user.role in PERMISSIONS
         assert user.role in ROLE_LABELS
         assert user.tenant_id in {"t-acme", "t-beta"}
+
+
+def test_a_vehicle_owner_sees_only_their_own_vehicle(client):
+    """The demo owner owns veh-07. veh-09 belongs to the same tenant."""
+    operator = sign_in(client, "operator@example.com")
+    owner = sign_in(client, "owner@example.com")
+
+    def raise_alert(vehicle_id: str) -> str:
+        body = {
+            "vehicle_id": vehicle_id,
+            "alert_type": "Low Battery",
+            "severity": "medium",
+        }
+        response = client.post("/api/v1/alerts", headers=operator, json=body)
+        assert response.status_code == 201
+        return response.json()["alert_id"]
+
+    own, other = raise_alert("veh-07"), raise_alert("veh-09")
+    try:
+        assert vehicle_ids(client.get("/api/v1/vehicles", headers=owner)) == ["veh-07"]
+
+        summary = client.get("/api/v1/dashboard/summary", headers=owner).json()
+        tiles = {tile["key"]: tile for tile in summary["tiles"]}
+        assert tiles["vehicles_online"]["total"] == 1
+        assert {a["vehicle_id"] for a in summary["recent_alerts"]} == {"veh-07"}
+        fleet_map = client.get("/api/v1/dashboard/map", headers=owner).json()
+        assert [v["vehicle_id"] for v in fleet_map["vehicles"]] == ["veh-07"]
+
+        alerts = client.get("/api/v1/alerts", headers=owner).json()["alerts"]
+        assert own in {a["alert_id"] for a in alerts}
+        assert {a["vehicle_id"] for a in alerts} == {"veh-07"}
+        assert client.get(f"/api/v1/alerts/{own}", headers=owner).status_code == 200
+        assert client.get(f"/api/v1/alerts/{other}", headers=owner).status_code == 404
+
+        events = client.get("/api/v1/events", headers=owner).json()["events"]
+        assert events and {e["vehicle_id"] for e in events} == {"veh-07"}
+
+        # Naming another vehicle looks the same as naming one that doesn't exist.
+        as_owner = {**owner, "X-User-Role": "owner"}
+        for url in (
+            "/api/v1/telemetry?vehicle_id={v}",
+            "/api/v1/events?vehicle_id={v}",
+            "/api/v1/alerts?vehicle_id={v}",
+            "/api/v1/vehicles/{v}/devices",
+            "/api/v1/vehicles/{v}/connectivity",
+            "/internal/v1/vehicles/{v}/commands",
+            "/api/v1/media/download-url?key=t-acme/run-demo/{v}/camera/frame-0001.svg",
+        ):
+            mine = client.get(url.format(v="veh-07"), headers=as_owner)
+            theirs = client.get(url.format(v="veh-09"), headers=as_owner)
+            assert (mine.status_code, theirs.status_code) == (200, 404), url
+
+        # Other roles still see the whole tenant.
+        assert len(vehicle_ids(client.get("/api/v1/vehicles", headers=operator))) == 3
+        seen = client.get("/api/v1/alerts", headers=operator).json()["alerts"]
+        assert {own, other} <= {a["alert_id"] for a in seen}
+        assert len(vehicle_ids(client.get("/api/v1/vehicles", headers=ACME))) == 3
+    finally:
+        for alert_id in (own, other):
+            client.patch(
+                f"/api/v1/alerts/{alert_id}",
+                headers=operator,
+                json={"status": "RESOLVED"},
+            )
