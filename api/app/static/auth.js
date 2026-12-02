@@ -105,10 +105,15 @@
     // The device page's demo role follows the signed-in role.
     const role = document.getElementById("role");
     if (role) {
-      role.value = user.permissions.includes("devices:write") ? "staff" : "owner";
+      const wanted = user.permissions.includes("devices:write") ? "staff" : "owner";
       role.disabled = true;
       role.title = "Set by your sign-in";
-      role.dispatchEvent(new Event("change"));
+      if (role.value !== wanted) {
+        role.value = wanted;
+        role.dispatchEvent(new Event("change"));
+        // Changing the role interrupts the page's first load, so start it again.
+        tenant?.dispatchEvent(new Event("change"));
+      }
     }
   });
 })();
