@@ -4,8 +4,9 @@
     uv run --env-file .env python -m workers.pipeline --stop veh-09
     uv run --env-file .env python -m workers.pipeline --replay-duplicates 20
 
-Ctrl-C sends a disconnect for every running vehicle, waits for the worker to
-store everything queued, then exits.
+The audio detector runs alongside them, classifying the sound clips the
+vehicles upload. Ctrl-C sends a disconnect for every running vehicle, waits
+for the worker to store everything queued, then exits.
 """
 
 import argparse
@@ -13,10 +14,12 @@ import asyncio
 import logging
 import os
 import signal
+from pathlib import Path
 
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from avdata import mongo as avmongo
+from workers.detection import AudioDetector
 from workers.devices import SensorAgent
 from workers.downlink import CommandDownlink
 from workers.ingest import IngestWorker
@@ -63,10 +66,31 @@ def require_env(name: str) -> str:
     return value
 
 
-async def log_stats(worker: IngestWorker) -> None:
+async def log_stats(worker: IngestWorker, detector: AudioDetector | None) -> None:
     while True:
         await asyncio.sleep(STATS_INTERVAL_S)
         logger.info("Ingest totals: %s", dict(sorted(worker.stats.items())))
+        if detector and detector.stats:
+            logger.info("Audio detections: %s", dict(sorted(detector.stats.items())))
+
+
+def start_detector(mongo_db, media_dir: Path) -> AudioDetector | None:
+    """The audio detector, or None if its model can't be loaded. The rest of the
+    pipeline runs either way."""
+    try:
+        detector = AudioDetector(mongo_db, media_dir, list(DEMO_FLEET))
+    except (OSError, ValueError, KeyError) as error:
+        logger.warning("Audio detector not started: %s", error)
+        return None
+    metrics = detector.model.metrics
+    logger.info(
+        "Audio detector: model %s, %.1f%% accurate on %d held-out %s clips",
+        detector.model.version,
+        100 * metrics["test_accuracy"],
+        metrics["test_clips"],
+        metrics["dataset"],
+    )
+    return detector
 
 
 async def monitor_connectivity(worker: IngestWorker, tenant_ids: list[str]) -> None:
@@ -88,7 +112,10 @@ async def main() -> None:
     engine = create_async_engine(require_env("APP_DATABASE_URL"))
     mongo = avmongo.connect(require_env("MONGO_URL"))
     queue = InProcessQueue()
-    worker = IngestWorker(engine, mongo[require_env("MONGO_DB")])
+    mongo_db = mongo[require_env("MONGO_DB")]
+    worker = IngestWorker(engine, mongo_db)
+    media_dir = Path(os.environ.get("MEDIA_DIR", "media"))
+    detector = start_detector(mongo_db, media_dir)
     simulator = Simulator(
         queue,
         run_id=args.run_id,
@@ -97,6 +124,8 @@ async def main() -> None:
         replay_duplicates=args.replay_duplicates,
         replay_after_s=args.replay_after,
         traffic=True,
+        # Vehicles only upload sound clips when something will analyse them.
+        media_dir=media_dir if detector else None,
     )
 
     stopping = asyncio.Event()
@@ -110,7 +139,7 @@ async def main() -> None:
         args.run_id,
     )
     worker_task = asyncio.create_task(worker.run(queue))
-    stats_task = asyncio.create_task(log_stats(worker))
+    stats_task = asyncio.create_task(log_stats(worker, detector))
     connectivity_task = asyncio.create_task(
         monitor_connectivity(worker, list(DEMO_FLEET))
     )
@@ -120,18 +149,15 @@ async def main() -> None:
     sensor_task = asyncio.create_task(
         SensorAgent(engine, simulator, list(DEMO_FLEET)).run()
     )
+    background = [sim_task, downlink_task, sensor_task, connectivity_task]
+    if detector:
+        background.append(asyncio.create_task(detector.run()))
     try:
         await stopping.wait()
     finally:
-        for task in (sim_task, downlink_task, sensor_task, connectivity_task):
+        for task in background:
             task.cancel()
-        await asyncio.gather(
-            sim_task,
-            downlink_task,
-            sensor_task,
-            connectivity_task,
-            return_exceptions=True,
-        )
+        await asyncio.gather(*background, return_exceptions=True)
         await simulator.disconnect()
         await queue.drain()
         for task in (worker_task, stats_task):

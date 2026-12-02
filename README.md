@@ -32,7 +32,7 @@ Vehicle simulator ──► queue ──► ingest worker ──► PostgreSQL  
 
 1. **Simulator:** 8 vehicles send telemetry twice a second and a heartbeat every 10 s. Four of them (`t-acme`: veh-07, veh-09, veh-12; `t-beta`: veh-01) also report a scripted collision every 45 s. The other four only drive, so the fleet map has traffic.
 2. **Ingest worker:** checks each message and stores it exactly once, using its message id. Telemetry and events go to MongoDB; heartbeats update PostgreSQL.
-3. **Alerts:** a collision event raises an alert. A vehicle has at most one open alert of each type.
+3. **Alerts:** a collision event raises an alert, and so does a hazard sound that the audio model hears in a clip a vehicle uploads (see [Audio detection](#audio-detection)). A vehicle has at most one open alert of each type.
 4. **API:** every query is limited to the caller's tenant, by PostgreSQL row-level security and a tenant-scoped MongoDB wrapper.
 5. **Commands:** staff send a command from the alert. The vehicle acknowledges it about 2 s later and holds the lower speed for 25 s.
 
@@ -98,6 +98,25 @@ Tested on a `t3.small` instance running Ubuntu 26.04 with 20 GiB of storage.
 
 `API_HOST=0.0.0.0` makes the API reachable from other machines. `tmux` keeps the demo running after you disconnect: press Ctrl-b then d to detach, and run `tmux attach -t demo` to return. The public address changes each time the instance is stopped and started.
 
+## Audio detection
+
+Each demo vehicle uploads a 5-second sound clip every 40 seconds. The vehicle doesn't say what is in the clip. The audio detector, a worker that runs with the pipeline, classifies it and raises an alert for a hazard sound, with the model's confidence and the clip attached as playable evidence.
+
+| The model hears | Alert raised | Severity |
+|---|---|---|
+| A siren | Emergency Audio Detected | High |
+| Breaking glass | Glass Break-in Detected | High |
+| A car horn | Vehicle Alarm Triggered | Medium |
+| Background (engine, rain, wind and similar) | None | – |
+
+- **Model:** logistic regression over 120 features per clip (the level, variation, and rate of change of 40 mel frequency bands). It runs with `numpy` only. The code is in `workers/src/workers/audio.py` and the worker in `workers/src/workers/detection.py`.
+- **Data:** 440 clips from [ESC-50](https://github.com/karolpiczak/ESC-50): 40 each of sirens, car horns and breaking glass, and 320 background clips.
+- **Accuracy:** 96.6% on the 88 clips held out from training, and 92.5% averaged over five train/test splits. The figures are stored with the model in `audio_model.json`.
+- **Retrain:** `uv run python scripts/train_audio_model.py`. It downloads the clips once into `data/` (about 190 MB, not committed).
+- **Limits:** a small dataset, three hazard sounds, and 5-second clips. A clip below 60% confidence raises no alert.
+
+The nine demo clips in `workers/src/workers/audio_clips/` come from the held-out part of ESC-50 (K. J. Piczak, *ESC: Dataset for Environmental Sound Classification*, ACM Multimedia 2015), which is licensed CC BY-NC.
+
 ## Sign-in and roles
 
 Open **Sign in** in the navigation (or `/login`) and pick a demo user. The page then acts as that user: the API takes the tenant and role from a signed token, the navigation shows only the pages that role may open, and the tenant picker is fixed to the user's tenant. The roles and their permissions follow the system dashboard design on the `vla_dashboard_andres` branch.
@@ -162,7 +181,7 @@ Things to know:
 
 - **Real sign-in:** the demo users have no passwords, and signed-out callers can still name any tenant in a header unless `AUTH_REQUIRED` is set. Pages don't yet hide the buttons a role can't use (the API refuses them).
 - **CARLA:** the vehicles are simulated in Python.
-- **Sound-based detection:** alerts come from vehicle events or the alert simulator, not from an audio model.
+- **Audio from the simulation:** the audio model is real, but the clips vehicles upload are dataset recordings, not sound captured in CARLA. The model is small and knows three hazard sounds.
 - **Managed AWS services:** IoT Core, SQS, S3, Cognito, and DocumentDB are replaced by the local stand-ins above.
 - **Command expiry:** a vehicle command that is never acknowledged stays **Sent**.
 - **More of the dashboard design:** model registry/deployment, authenticated roles, preferences, asynchronous exports, and rollup caching remain future integration work. Statistics and service health now use the shared platform directly.

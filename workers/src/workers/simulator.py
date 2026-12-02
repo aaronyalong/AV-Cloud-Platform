@@ -2,16 +2,19 @@
 
 Each vehicle drives a circular track, sending telemetry at 2 Hz and a
 heartbeat every 10 s. Demo vehicles also report a scripted collision now and
-then; traffic vehicles only drive. Run it through workers.pipeline, which also
-runs the ingest worker on the same in-process queue.
+then, and upload a short sound clip for the audio detector; traffic vehicles
+only drive. Run it through workers.pipeline, which also runs the ingest worker
+on the same in-process queue.
 """
 
 import asyncio
+import hashlib
 import logging
 import math
 import uuid
 from collections import deque
 from datetime import UTC, datetime
+from pathlib import Path
 
 from avdata.messages import Envelope
 from workers.queue import MessageQueue
@@ -29,6 +32,22 @@ COMMAND_HOLD_S = 25.0
 COMMAND_ACK_DELAY_S = 1.0
 MAX_DECEL_KMH_S = 12.0
 MAX_ACCEL_KMH_S = 8.0
+# Each demo vehicle uploads a clip from its microphone this often, working
+# through the playlist. The clips are real recordings; the vehicle doesn't say
+# what is in them, the audio detector works that out.
+AUDIO_INTERVAL_S = 40.0
+AUDIO_CLIPS_DIR = Path(__file__).parent / "audio_clips"
+AUDIO_PLAYLIST = (
+    "background-1",
+    "siren-1",
+    "background-2",
+    "glass_breaking-1",
+    "background-3",
+    "car_horn-1",
+    "siren-2",
+    "glass_breaking-2",
+    "car_horn-2",
+)
 
 
 class SimVehicle:
@@ -56,6 +75,7 @@ class SimVehicle:
         self.elapsed = 0.0
         self.limit_kmh: float | None = None
         self.limit_until = 0.0
+        self.clips_heard = 0
 
     def step(self, dt: float) -> dict:
         """Advance dt seconds and return the telemetry data."""
@@ -129,6 +149,7 @@ class Simulator:
         replay_duplicates: int = 0,
         replay_after_s: float = 15.0,
         traffic: bool = False,
+        media_dir: Path | None = None,
     ) -> None:
         self.queue = queue
         self.run_id = run_id
@@ -136,6 +157,16 @@ class Simulator:
         self.stop_after_s = stop_after_s
         self.replay_after_s = replay_after_s
         self.vehicles = build_fleet(traffic)
+        # With a media folder (the local stand-in for S3), vehicles upload sound clips.
+        self.media_dir = media_dir
+        self.clips: dict[str, bytes] = (
+            {
+                name: (AUDIO_CLIPS_DIR / f"{name}.wav").read_bytes()
+                for name in AUDIO_PLAYLIST
+            }
+            if media_dir is not None
+            else {}
+        )
         self.recent: deque[dict] = deque(maxlen=replay_duplicates or None)
         self.replay_duplicates = replay_duplicates
         self.running: set[str] = set()
@@ -160,6 +191,7 @@ class Simulator:
         start = loop.time()
         next_heartbeat = start
         next_event = start + 8.0 + 9.0 * vehicle.index
+        next_clip = start + 14.0 + 9.0 * vehicle.index
         self.running.add(vehicle.vehicle_id)
         while True:
             now = loop.time()
@@ -183,7 +215,33 @@ class Simulator:
                     }
                 await self.send(vehicle, "event", event)
                 next_event += EVENT_INTERVAL_S
+            if self.clips and vehicle.collides and now >= next_clip:
+                await self.upload_clip(vehicle)
+                next_clip += AUDIO_INTERVAL_S
             await asyncio.sleep(TELEMETRY_INTERVAL_S)
+
+    async def upload_clip(self, vehicle: SimVehicle) -> None:
+        """Store the vehicle's next clip, then report it in an audio_clip event.
+
+        The file is named after its contents, so a clip heard again is stored once.
+        """
+        name = AUDIO_PLAYLIST[
+            (2 * vehicle.index + vehicle.clips_heard) % len(AUDIO_PLAYLIST)
+        ]
+        vehicle.clips_heard += 1
+        clip = self.clips[name]
+        digest = hashlib.sha256(clip).hexdigest()[:12]
+        key = (
+            f"{vehicle.tenant_id}/{self.run_id}/{vehicle.vehicle_id}"
+            f"/audio/clip-{digest}.wav"
+        )
+        path = self.media_dir / key
+        if not path.exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(clip)
+        await self.send(
+            vehicle, "event", {"type": "audio_clip", "evidence": {"audio": key}}
+        )
 
     async def replay(self) -> None:
         """Resend the last N messages once, as an edge outbox would after a reconnect."""

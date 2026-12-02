@@ -246,17 +246,31 @@ class TenantDocuments:
         if run_id:
             query["run_id"] = run_id
         cursor = self._db[EVENTS].find(self._scoped(query)).sort("ts", -1).limit(limit)
-        return [
+        return [_format_event(doc) async for doc in cursor]
+
+    async def events_awaiting_detection(
+        self, event_type: str, limit: int = 20
+    ) -> list[dict]:
+        """Stored events of this type that no detector has analysed, oldest first."""
+        query = {
+            "tenant_id": self.tenant_id,
+            "type": event_type,
+            "detection": {"$exists": False},
+        }
+        cursor = self._db[EVENTS].find(query).sort("ts", ASCENDING).limit(limit)
+        return [_format_event(doc) async for doc in cursor]
+
+    async def record_detection(self, event_id: str, detection: dict) -> bool:
+        """Attach a detector's result to an event. False if it already has one."""
+        result = await self._db[EVENTS].update_one(
             {
-                "event_id": doc["_id"].split(":", 1)[1],
-                "vehicle_id": doc["vehicle_id"],
-                "run_id": doc["run_id"],
-                "ts": doc["ts"],
-                "type": doc["type"],
-                "data": doc["data"],
-            }
-            async for doc in cursor
-        ]
+                "_id": f"{self.tenant_id}:{event_id}",
+                "tenant_id": self.tenant_id,
+                "detection": {"$exists": False},
+            },
+            {"$set": {"detection": detection}},
+        )
+        return result.modified_count == 1
 
     async def create_alert(
         self,
@@ -621,6 +635,18 @@ class TenantDocuments:
             return False
         threshold = prefs["min_confidence"].get(canonical, 0.0)
         return confidence is None or confidence >= threshold
+
+
+def _format_event(doc: dict) -> dict:
+    return {
+        "event_id": doc["_id"].split(":", 1)[1],
+        "vehicle_id": doc["vehicle_id"],
+        "run_id": doc["run_id"],
+        "ts": doc["ts"],
+        "type": doc["type"],
+        "data": doc["data"],
+        "detection": doc.get("detection"),
+    }
 
 
 def _format_alert(doc: dict) -> dict:
