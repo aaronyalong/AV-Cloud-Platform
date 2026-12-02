@@ -3,6 +3,8 @@ members = ["avdata", "api", "workers"]
 
 [tool.ruff]
 target-version = "py313"
+# Historical standalone component; the integrated runtime lives in api/avdata/workers.
+extend-exclude = ["smartfleet-dashboard"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["avdata", "app", "workers"]
@@ -20,3 +22,4 @@ script_location = "%(here)s/avdata/migrations"
 
 [tool.pytest.ini_options]
 testpaths = ["avdata/tests", "api/tests", "workers/tests"]
+pythonpath = ["api", "avdata/src", "workers/src"]

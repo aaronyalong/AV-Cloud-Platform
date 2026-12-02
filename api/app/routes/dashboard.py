@@ -5,7 +5,7 @@ The tiles and their colour thresholds follow the system dashboard design on
 the vla_dashboard_andres branch.
 """
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request
@@ -22,7 +22,6 @@ router = APIRouter(prefix="/api/v1/dashboard", tags=["dashboard"])
 Tenant = Annotated[str, Depends(current_tenant)]
 WINDOW = timedelta(hours=24)
 FEED_LIMIT = 20
-OPEN_ALERT_LIMIT = 500
 # Open alerts in these statuses already have a member of staff responding.
 RESPONDED = {ALERT_STATUS_ACKNOWLEDGED, "DISPATCHED"}
 # A high-severity alert left unacknowledged this long turns its tile critical.
@@ -36,14 +35,15 @@ async def summary(request: Request, tenant_id: Tenant) -> dict:
     async with tenant_transaction(request.app.state.engine, tenant_id) as conn:
         as_of, vehicles = await vehicles_with_status(conn)
     docs = TenantDocuments(request.app.state.mongo_db, tenant_id)
-    open_alerts = await docs.alerts(active_only=True, limit=OPEN_ALERT_LIMIT)
-    closed_alerts = await docs.closed_alerts(as_of - WINDOW)
+    open_alerts, closed_alerts = await docs.dashboard_records(as_of - WINDOW)
+    feed = await docs.alerts(active_only=True, limit=FEED_LIMIT)
+    await docs.mark_delivered([a["alert_id"] for a in feed], datetime.now(UTC))
     return {
         "tenant_id": tenant_id,
         "as_of": as_of,
         "window_hours": int(WINDOW.total_seconds() // 3600),
         "tiles": build_tiles(as_of, vehicles, open_alerts, closed_alerts),
-        "recent_alerts": open_alerts[:FEED_LIMIT],
+        "recent_alerts": feed,
     }
 
 
@@ -53,9 +53,7 @@ async def fleet_map(request: Request, tenant_id: Tenant) -> dict:
     async with tenant_transaction(request.app.state.engine, tenant_id) as conn:
         as_of, vehicles = await vehicles_with_status(conn)
     docs = TenantDocuments(request.app.state.mongo_db, tenant_id)
-    worst = worst_open_severity(
-        await docs.alerts(active_only=True, limit=OPEN_ALERT_LIMIT)
-    )
+    worst = worst_open_severity(await docs.open_vehicle_severities())
     markers = []
     for vehicle in vehicles:
         sample = await docs.latest_sample(vehicle["vehicle_id"]) or {}

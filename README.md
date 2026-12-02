@@ -15,7 +15,9 @@ Simulated vehicles send telemetry, heartbeats, and events. The platform stores t
 | Data and IoT data management | Vehicles (`/`) | `avdata/`, `workers/`, `api/app/routes/vehicles.py`, `commands.py`, `media.py` |
 | IoT Device Manager | `/devices` | `devices.py` in `api/app/routes/`, `avdata/src/avdata/`, and `workers/src/workers/` |
 | Alert tracking | `/alerts`, `/alert-simulator` | `api/app/routes/alerts.py`, `avdata/src/avdata/alerts.py` |
-| System dashboard | `/dashboard` | `api/app/routes/dashboard.py`, `api/app/static/dashboard.html`. The design comes from the `vla_dashboard_andres` branch, which also holds the original standalone version. |
+| System dashboard | `/dashboard`, `/statistics`, `/system-health` | `api/app/routes/dashboard.py`, `statistics.py`, `system.py`; HTML pages share the team API and databases. |
+
+The integrated team application is started from the repository root with `make demo`. See [TEAM_HANDOFF.md](TEAM_HANDOFF.md) for the component contracts, verification, deployment update, and remaining work. The original `smartfleet-dashboard/` component is preserved as a reference; it is not required by the shared application.
 
 ## How it works
 
@@ -61,6 +63,9 @@ Things to try:
 | Show | How |
 |---|---|
 | Fleet overview | Open **Dashboard**: status tiles, the fleet map, and the live alert feed. Click a vehicle on the map for its details. |
+| Fleet statistics | Open **Statistics** for alert trends, UTC heatmaps, response times, and a complete tenant-scoped CSV export. |
+| Service health | Open **System Health** for actual database checks, tenant inventory, and recent API measurements. |
+| Alert history | In **Alert Management**, choose **All alerts and history**, select a closed alert, and review its status changes and notes. |
 | Live status and telemetry | On the **Vehicles** page, click a vehicle row. The page refreshes every 2 seconds. |
 | Alert to resolution | Open **Alert Management** and select a collision alert. Click **Send pull-over**: the command shows **Sent**, then **Acked**. Then click **Resolve**. |
 | Manual alert | Open **Alert Simulator**, pick a vehicle and alert type, and click **Generate Alert**. |
@@ -101,12 +106,15 @@ All routes need an `X-Tenant-Id` header. Full details are at `/docs` while the A
 |---|---|---|
 | GET | `/api/v1/dashboard/summary` | Status tiles and the newest open alerts |
 | GET | `/api/v1/dashboard/map` | Each vehicle's last position, connectivity, and worst open alert |
+| GET | `/api/v1/stats/alerts` | Alert totals, timeline, heatmap, false-alarm rate, and recorded response measurements (`from`, `to`, `bucket`, `group_by`) |
+| GET | `/api/v1/stats/alerts.csv` | Stream all matching authorized alert rows as CSV |
+| GET | `/api/v1/system/health` | Database probes, tenant inventory, and recent process-local API measurements |
 | GET | `/api/v1/vehicles` | Vehicles with connectivity status and open alert count |
 | GET | `/api/v1/telemetry` | A vehicle's telemetry |
 | GET | `/api/v1/events` | A vehicle's events |
 | GET | `/api/v1/media/download-url` | A 5-minute signed link to a media file |
 | GET, POST | `/api/v1/alerts` | List or create alerts |
-| GET, PATCH | `/api/v1/alerts/{alert_id}` | Read an alert or change its status |
+| GET, PATCH | `/api/v1/alerts/{alert_id}` | Read history or change status; optional `version` prevents lost updates, and `note` records context |
 | GET, POST | `/internal/v1/vehicles/{vehicle_id}/commands` | List or send pull-over and slow-down commands. Sending returns 409 if the vehicle is offline. |
 | GET, POST | `/api/v1/vehicles/{vehicle_id}/devices` | List or register sensors |
 | PUT | `/api/v1/vehicles/{vehicle_id}/config` | Change a sensor's settings |
@@ -142,4 +150,5 @@ Things to know:
 - **Sound-based detection:** alerts come from vehicle events or the alert simulator, not from an audio model.
 - **Managed AWS services:** IoT Core, SQS, S3, Cognito, and DocumentDB are replaced by the local stand-ins above.
 - **Command expiry:** a vehicle command that is never acknowledged stays **Sent**.
-- **More of the dashboard design:** the statistics, model registry, and role-based sign-in on the `vla_dashboard_andres` branch are not carried over yet.
+- **More of the dashboard design:** model registry/deployment, authenticated roles, preferences, asynchronous exports, and rollup caching remain future integration work. Statistics and service health now use the shared platform directly.
+- **Measurement scope:** first API delivery is recorded when an alert enters the dashboard feed; it is not browser display latency. Health metrics cover recent requests in one API process and reset on restart.

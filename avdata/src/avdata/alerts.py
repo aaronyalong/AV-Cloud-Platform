@@ -2,6 +2,11 @@
 
 from typing import Literal
 
+
+class AlertConflict(ValueError):
+    """An alert changed after it was read; fetch it again before retrying."""
+
+
 AlertSeverity = Literal["low", "medium", "high"]
 ALERT_SEVERITIES: tuple[AlertSeverity, ...] = ("low", "medium", "high")
 

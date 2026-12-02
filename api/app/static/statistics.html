@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Statistics · AV Cloud Platform</title>
+    <link rel="stylesheet" href="/assets/report.css" />
+    <script src="/assets/navigation.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <b>AV Cloud Platform</b>
+      <nav aria-label="Primary">
+        <a href="/dashboard">Dashboard</a><a href="/">Vehicles</a
+        ><a href="/alerts">Alert Management</a
+        ><a href="/devices">IoT Device Manager</a
+        ><a href="/statistics" class="active" aria-current="page">Statistics</a>
+      </nav>
+    </header>
+    <main>
+      <h1>Fleet statistics</h1>
+      <p class="muted">
+        Live reports from the same alerts used by the dashboard and Alert
+        Management. All chart times are UTC.
+      </p>
+      <div class="toolbar">
+        <label
+          >Tenant
+          <select id="tenant">
+            <option value="t-acme">Acme Logistics</option>
+            <option value="t-beta">Beta Mobility</option>
+          </select></label
+        ><label
+          >Window
+          <select id="window">
+            <option value="1">Last 24 hours</option>
+            <option value="7" selected>Last 7 days</option>
+            <option value="30">Last 30 days</option>
+          </select></label
+        ><label
+          >Group by
+          <select id="group">
+            <option value="type">Alert type</option>
+            <option value="severity">Severity</option>
+          </select></label
+        ><button id="refresh">Refresh</button
+        ><button id="export">Export CSV</button
+        ><span id="updated" role="status" class="muted">Loading…</span>
+      </div>
+      <div id="error" role="alert" hidden></div>
+      <div class="cards" id="summary"></div>
+      <div class="grid">
+        <section>
+          <h2>Alerts by type</h2>
+          <div id="bars"></div>
+        </section>
+        <section>
+          <h2>Response measurements</h2>
+          <table>
+            <tbody id="latency"></tbody>
+          </table>
+          <p class="muted">
+            <small
+              >First API delivery is when an alert first enters the dashboard
+              feed. It does not measure browser rendering. Missing measurements
+              display as unavailable. False-alarm rate describes reviewed
+              alerts, not model accuracy.</small
+            >
+          </p>
+        </section>
+        <section class="wide scroll">
+          <h2>Alert density by weekday and hour</h2>
+          <table class="heat" id="heatmap"></table>
+        </section>
+        <section class="wide scroll">
+          <h2>Alert timeline</h2>
+          <table>
+            <caption id="timeline-caption"></caption>
+            <thead>
+              <tr>
+                <th>Bucket start (UTC)</th>
+                <th>Group</th>
+                <th>Alerts</th>
+              </tr>
+            </thead>
+            <tbody id="series"></tbody>
+          </table>
+        </section>
+      </div>
+      <footer>
+        Demo identity uses the tenant header. Statistics count alerts created in
+        the chosen window; response times use recorded timestamps. Reports
+        refresh every 30 seconds while this page is visible.
+      </footer>
+    </main>
+    <script>
+      const $ = (id) => document.getElementById(id),
+        params = new URLSearchParams(location.search);
+      if (
+        [...$("tenant").options].some((o) => o.value === params.get("tenant"))
+      )
+        $("tenant").value = params.get("tenant");
+      let epoch = 0,
+        controller = null;
+      function el(tag, text) {
+        const n = document.createElement(tag);
+        if (text != null) n.textContent = text;
+        return n;
+      }
+      function query() {
+        const end = new Date(),
+          start = new Date(end - Number($("window").value) * 86400000);
+        return new URLSearchParams({
+          from: start.toISOString(),
+          to: end.toISOString(),
+          group_by: $("group").value,
+        });
+      }
+      function duration(n) {
+        return n == null
+          ? "Unavailable"
+          : n < 120
+            ? `${n.toFixed(1)} s`
+            : `${(n / 60).toFixed(1)} min`;
+      }
+      function render(data) {
+        const s = data.summary;
+        $("summary").replaceChildren();
+        for (const [label, value] of [
+          ["Alerts raised", s.total],
+          ["Still open", s.open],
+          ["Closed", s.closed],
+          [
+            "False-alarm rate",
+            s.false_alarm_rate == null
+              ? "—"
+              : `${(100 * s.false_alarm_rate).toFixed(1)}%`,
+          ],
+        ]) {
+          const card = el("div");
+          card.className = "card";
+          card.append(el("span", label), el("strong", value));
+          $("summary").append(card);
+        }
+        $("bars").replaceChildren();
+        const max = Math.max(1, ...data.by_type.map((t) => t.total));
+        for (const row of data.by_type) {
+          const line = el("div");
+          line.className = "bar-row";
+          const track = el("div"),
+            bar = el("div");
+          bar.className = "bar";
+          bar.style.width = `${(row.total / max) * 100}%`;
+          track.append(bar);
+          line.append(el("span", row.type), track, el("strong", row.total));
+          $("bars").append(line);
+        }
+        if (!data.by_type.length)
+          $("bars").textContent = "No alerts in this window.";
+        $("latency").replaceChildren();
+        for (const [label, value] of [
+          ["Mean time to acknowledge", duration(s.mean_ack_s)],
+          ["Mean time to resolve", duration(s.mean_resolve_s)],
+          ["Mean first API delivery", duration(s.mean_api_delivery_s)],
+          ["API delivery samples", s.delivery_samples],
+        ]) {
+          const row = el("tr");
+          row.append(el("th", label), el("td", value));
+          $("latency").append(row);
+        }
+        $("heatmap").replaceChildren();
+        const head = el("tr");
+        head.append(el("th", "UTC"));
+        for (let h = 0; h < 24; h++)
+          head.append(el("th", String(h).padStart(2, "0")));
+        $("heatmap").append(head);
+        const peak = Math.max(1, ...data.heatmap.grid.flat());
+        data.heatmap.grid.forEach((counts, i) => {
+          const row = el("tr");
+          row.append(el("th", data.heatmap.days[i]));
+          counts.forEach((count, h) => {
+            const cell = el("td", count);
+            cell.style.background = `rgba(42,120,214,${(count / peak) * 0.42})`;
+            cell.title = `${data.heatmap.days[i]} ${h}:00 UTC: ${count} alerts`;
+            row.append(cell);
+          });
+          $("heatmap").append(row);
+        });
+        $("series").replaceChildren();
+        for (const p of data.series) {
+          const row = el("tr");
+          row.append(
+            el("td", p.ts.replace("T", " ").replace("Z", "")),
+            el("td", p.group),
+            el("td", p.count),
+          );
+          $("series").append(row);
+        }
+        if (!data.series.length) {
+          const row = el("tr"),
+            cell = el("td", "No alerts in this window.");
+          cell.colSpan = 3;
+          row.append(cell);
+          $("series").append(row);
+        }
+        $("timeline-caption").textContent =
+          `${data.bucket} buckets; only buckets containing alerts are shown.`;
+      }
+      async function refresh() {
+        if (document.hidden) return;
+        const mine = ++epoch;
+        controller?.abort();
+        controller = new AbortController();
+        const tenant = $("tenant").value;
+        $("updated").textContent = "Loading…";
+        try {
+          const response = await fetch("/api/v1/stats/alerts?" + query(), {
+            headers: { "X-Tenant-Id": tenant },
+            signal: controller.signal,
+            cache: "no-store",
+          });
+          if (!response.ok)
+            throw Error(`Statistics unavailable (${response.status})`);
+          const data = await response.json();
+          if (mine !== epoch) return;
+          render(data);
+          $("error").hidden = true;
+          $("updated").textContent =
+            `Updated ${new Date().toLocaleTimeString()}`;
+        } catch (error) {
+          if (mine !== epoch || error.name === "AbortError") return;
+          $("error").hidden = false;
+          $("error").textContent = error.message;
+          $("updated").textContent = "Refresh failed";
+        }
+      }
+      $("tenant").onchange = () => {
+        for (const id of ["summary", "bars", "latency", "heatmap", "series"])
+          $(id).replaceChildren();
+        history.replaceState(
+          null,
+          "",
+          "?tenant=" + encodeURIComponent($("tenant").value),
+        );
+        refresh();
+      };
+      $("window").onchange = refresh;
+      $("group").onchange = refresh;
+      $("refresh").onclick = refresh;
+      $("export").onclick = async () => {
+        const tenant = $("tenant").value,
+          button = $("export");
+        button.disabled = true;
+        try {
+          const response = await fetch("/api/v1/stats/alerts.csv?" + query(), {
+            headers: { "X-Tenant-Id": tenant },
+          });
+          if (!response.ok) throw Error(`Export failed (${response.status})`);
+          const url = URL.createObjectURL(await response.blob()),
+            a = el("a");
+          a.href = url;
+          a.download = `alerts-${tenant}.csv`;
+          document.body.append(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        } catch (error) {
+          $("error").hidden = false;
+          $("error").textContent = error.message;
+        } finally {
+          button.disabled = false;
+        }
+      };
+      document.addEventListener("visibilitychange", refresh);
+      refresh();
+      setInterval(refresh, 30000);
+    </script>
+  </body>
+</html>

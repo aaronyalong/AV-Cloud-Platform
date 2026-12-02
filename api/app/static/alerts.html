@@ -93,6 +93,8 @@
   .legend { font-size: 13px; color: var(--muted); margin-top: 10px; }
   footer { padding: 0 24px 20px; font-size: 12px; color: var(--muted); }
 </style>
+<script src="/assets/navigation.js" defer></script>
+<style>.nav{flex-wrap:wrap}header:has(.nav){flex-wrap:wrap}</style>
 </head>
 <body>
 <header>
@@ -117,12 +119,13 @@
 <div class="error" id="error" hidden></div>
 <main>
   <section>
-    <h2>Active Alerts</h2>
+    <h2 id="list-title">Active Alerts</h2>
+    <label>View <select id="alert-view"><option value="active">Unresolved alerts</option><option value="all">All alerts and history</option></select></label>
     <table>
       <thead><tr><th>Vehicle</th><th>Alert</th><th>Severity</th><th>Status</th><th>Created</th></tr></thead>
       <tbody id="alerts-body"><tr><td colspan="5" class="muted">Loading…</td></tr></tbody>
     </table>
-    <div class="legend">Shows unresolved alerts (Active, Acknowledged). Resolved and False Alarm alerts are cleared from this list and the Dashboard.</div>
+    <div class="legend" id="list-description">Shows unresolved alerts. Resolved and False Alarm alerts leave the open feed; choose All alerts and history to review them.</div>
   </section>
   <section>
     <h2 id="detail-title">Select an alert</h2>
@@ -143,7 +146,9 @@
         <div class="k">Description</div>
         <div id="d-description" class="muted">No description provided.</div>
       </div>
+      <h3>Action history</h3><ul id="alert-history"></ul>
       <h3>Update status</h3>
+      <label>Action note <input id="status-note" maxlength="1000" placeholder="Optional incident note"></label>
       <div class="actions-bar" id="status-actions">
         <button type="button" class="ack" data-status="ACKNOWLEDGED">Acknowledge</button>
         <button type="button" class="resolve" data-status="RESOLVED">Resolve</button>
@@ -162,7 +167,7 @@
     <div id="empty-note" class="note ok" role="status" hidden></div>
   </section>
 </main>
-<footer>Showing active alerts from /api/v1/alerts. Refreshes every 2 seconds.</footer>
+<footer>Shows the newest 200 matching alerts. Statistics and CSV cover the full selected reporting window. Refreshes every 2 seconds.</footer>
 
 <script>
 const REFRESH_MS = 2000;
@@ -188,6 +193,7 @@ if ([...$("tenant").options].some((o) => o.value === params.get("tenant"))) {
 const state = {
   tenant: $("tenant").value,
   selectedId: params.get("alert"),
+  selectedVersion: null,
   awaitingAck: null,
   vehicleFilter: params.get("vehicle"),
   alerts: [],
@@ -249,7 +255,7 @@ function renderAlertsTable(alerts, asOf) {
     const td = document.createElement("td");
     td.colSpan = 5;
     td.className = "muted";
-    td.textContent = "No active alerts for this tenant.";
+    td.textContent = $("alert-view").value === "active" ? "No active alerts for this tenant." : "No alerts for this tenant.";
     tr.append(td);
     body.append(tr);
     return;
@@ -286,6 +292,13 @@ function renderAlertsTable(alerts, asOf) {
 }
 
 function renderDetail(alert) {
+  state.selectedVersion = alert.version;
+  $("alert-history").replaceChildren(...(alert.history || []).map(item => {
+    const li = document.createElement("li");
+    li.textContent = `${new Date(item.at).toLocaleString()} · ${item.status.replaceAll("_", " ")}${item.note ? " · " + item.note : ""}`;
+    return li;
+  }));
+  if (!alert.history?.length) { const li = document.createElement("li"); li.textContent = "No recorded history for this older alert."; $("alert-history").append(li); }
   const vehName = state.vehicleNames.get(alert.vehicle_id);
   $("detail-title").textContent = `${alert.alert_type} · ${alert.vehicle_id}`;
   $("d-vehicle").textContent = vehName ? `${alert.vehicle_id} · ${vehName}` : alert.vehicle_id;
@@ -347,6 +360,7 @@ function clearSelection(noteText = "") {
 
 async function selectAlert(alertId) {
   state.selectedId = alertId;
+  $("status-note").value = "";
   state.awaitingAck = null;
   $("action-note").textContent = "";
   $("command-note").textContent = "";
@@ -381,11 +395,11 @@ async function updateStatus(nextStatus) {
     const updated = await api(`/api/v1/alerts/${encodeURIComponent(alertId)}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status: nextStatus }),
+      body: JSON.stringify({ status: nextStatus, version: state.selectedVersion, note: $("status-note").value.trim() || null }),
     });
 
     // Resolved and False Alarm are terminal states, so clear them from the active list.
-    if (updated.status === "RESOLVED" || updated.status === "FALSE_ALARM") {
+    if ($("alert-view").value === "active" && (updated.status === "RESOLVED" || updated.status === "FALSE_ALARM")) {
       const label = STATUS_LABELS[updated.status] || updated.status;
       clearSelection(
         `Marked ${updated.alert_type} for ${updated.vehicle_id} as ${label}. Removed from active alerts.`,
@@ -483,12 +497,14 @@ async function sendCommand(command) {
 
 async function refresh() {
   try {
-    const alertQuery = new URLSearchParams({ active_only: "true", limit: "200" });
+    const tenant = state.tenant;
+    const alertQuery = new URLSearchParams({ active_only: String($("alert-view").value === "active"), limit: "200" });
     if (state.vehicleFilter) alertQuery.set("vehicle_id", state.vehicleFilter);
     const [{ vehicles, as_of: asOf }, { alerts }] = await Promise.all([
       api("/api/v1/vehicles"),
       api(`/api/v1/alerts?${alertQuery}`),
     ]);
+    if (tenant !== state.tenant) return;
     state.vehicleNames = new Map(vehicles.map((v) => [v.vehicle_id, v.name]));
     state.alerts = alerts;
 
@@ -534,6 +550,11 @@ $("tenant").addEventListener("change", () => {
   refresh();
 });
 
+$("alert-view").onchange = () => {
+  $("list-title").textContent = $("alert-view").value === "active" ? "Active Alerts" : "All alerts and history";
+  $("list-description").textContent = $("alert-view").value === "active" ? "Shows unresolved alerts. Choose All alerts and history to review closed incidents." : "Shows the newest 200 alerts, including resolved incidents and false alarms.";
+  clearSelection(); refresh();
+};
 syncNavLinks();
 refresh();
 setInterval(refresh, REFRESH_MS);

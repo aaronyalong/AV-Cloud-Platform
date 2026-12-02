@@ -60,3 +60,19 @@ def test_dashboard_page_is_served(client):
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/html")
     assert "Fleet vehicles" in response.text
+
+
+def test_system_health_reports_dependency_failure_without_connection_details(
+    monkeypatch,
+):
+    monkeypatch.setenv("APP_DATABASE_URL", CLOSED_POSTGRES)
+    monkeypatch.setenv("MONGO_URL", CLOSED_MONGO)
+    with TestClient(app) as client:
+        response = client.get(
+            "/api/v1/system/health", headers={"X-Tenant-Id": "t-acme"}
+        )
+    assert response.status_code == 503
+    assert response.json()["checks"] == {"postgres": "error", "mongo": "error"}
+    assert response.json()["usage"] is None
+    assert "postgresql" not in response.text
+    assert "127.0.0.1" not in response.text

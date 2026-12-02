@@ -4,16 +4,29 @@ Run locally: uv run --env-file .env uvicorn app.main:app --reload
 """
 
 import secrets
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.config import Settings
-from app.routes import alerts, commands, dashboard, devices, health, media, vehicles
+from app.metrics import ApiMetrics
+from app.routes import (
+    alerts,
+    commands,
+    dashboard,
+    devices,
+    health,
+    media,
+    statistics,
+    system,
+    vehicles,
+)
 from avdata import mongo as avmongo
 from avdata.media import LocalMediaStore
 
@@ -26,6 +39,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     mongo = avmongo.connect(settings.mongo_url)
     app.state.engine = engine
     app.state.mongo_db = mongo[settings.mongo_db]
+    app.state.metrics = ApiMetrics()
     signing_key = settings.media_signing_key or secrets.token_hex(32)
     app.state.media_store = LocalMediaStore(settings.media_dir, signing_key.encode())
     try:
@@ -43,6 +57,38 @@ app.include_router(alerts.router)
 app.include_router(commands.router)
 app.include_router(media.router)
 app.include_router(devices.router)
+app.include_router(statistics.router)
+app.include_router(system.router)
+
+
+@app.middleware("http")
+async def measure_api(request, call_next):
+    started = time.perf_counter()
+    status = 500
+    try:
+        response = await call_next(request)
+        status = response.status_code
+        return response
+    finally:
+        tenant = request.headers.get("X-Tenant-Id")
+        if (
+            tenant
+            and request.url.path.startswith("/api/v1/")
+            and not request.url.path.endswith(".csv")
+        ):
+            request.app.state.metrics.record(
+                tenant, (time.perf_counter() - started) * 1000, status
+            )
+
+
+@app.get("/statistics", include_in_schema=False)
+async def statistics_page() -> FileResponse:
+    return FileResponse(Path(__file__).parent / "static" / "statistics.html")
+
+
+@app.get("/system-health", include_in_schema=False)
+async def system_health_page() -> FileResponse:
+    return FileResponse(Path(__file__).parent / "static" / "system-health.html")
 
 
 @app.get("/devices", include_in_schema=False)
@@ -52,6 +98,7 @@ async def device_console() -> FileResponse:
 
 
 STATIC_DIR = Path(__file__).parent / "static"
+app.mount("/assets", StaticFiles(directory=STATIC_DIR), name="assets")
 INDEX_HTML = STATIC_DIR / "index.html"
 ALERTS_HTML = STATIC_DIR / "alerts.html"
 ALERT_SIMULATOR_HTML = STATIC_DIR / "alert-simulator.html"

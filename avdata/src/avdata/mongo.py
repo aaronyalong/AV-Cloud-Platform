@@ -19,6 +19,7 @@ from avdata.alerts import (
     ALERT_STATUS_ACTIVE,
     ALERT_STATUSES,
     RESOLVED_ALERT_STATUSES,
+    AlertConflict,
     normalize_alert_status,
     resolve_alert_type,
 )
@@ -281,6 +282,8 @@ class TenantDocuments:
             "description": cleaned_description,
             "source": source,
             "created_at": ts,
+            "version": 1,
+            "history": [{"at": ts, "status": status, "source": source}],
         }
         await self._db[ALERTS].insert_one(doc)
         return _format_alert(doc)
@@ -335,18 +338,129 @@ class TenantDocuments:
         )
         return _format_alert(doc) if doc else None
 
-    async def update_alert_status(self, alert_id: str, status: str) -> dict | None:
-        """Update an alert's status for this tenant, or None if not found."""
+    async def update_alert_status(
+        self,
+        alert_id: str,
+        status: str,
+        *,
+        expected_version: int | None = None,
+        note: str | None = None,
+    ) -> dict | None:
+        """Atomically keep status, first response times and history together.
+
+        Version is optional for existing clients. Same-status retries are no-ops.
+        Legacy documents without version/history remain readable and updatable.
+        """
         if not alert_id:
             return None
 
         normalized = normalize_alert_status(status)
-        doc = await self._db[ALERTS].find_one_and_update(
-            {"_id": f"{self.tenant_id}:{alert_id}", "tenant_id": self.tenant_id},
-            {"$set": {"status": normalized, "updated_at": datetime.now(UTC)}},
-            return_document=ReturnDocument.AFTER,
+        key = {"_id": f"{self.tenant_id}:{alert_id}", "tenant_id": self.tenant_id}
+        for _ in range(3):
+            current = await self._db[ALERTS].find_one(key)
+            if current is None:
+                return None
+            version = current.get("version", 0)
+            if expected_version is not None and version != expected_version:
+                raise AlertConflict("Alert changed; refresh and retry")
+            if current["status"] == normalized:
+                return _format_alert(current)
+            now = datetime.now(UTC)
+            changes = {"status": normalized, "updated_at": now}
+            if normalized == "ACKNOWLEDGED" and not current.get("ack_at"):
+                changes["ack_at"] = now
+            if normalized in RESOLVED_ALERT_STATUSES and not current.get("resolved_at"):
+                changes["resolved_at"] = now
+            doc = await self._db[ALERTS].find_one_and_update(
+                {
+                    **key,
+                    "version": version if "version" in current else {"$exists": False},
+                },
+                {
+                    "$set": changes,
+                    "$inc": {"version": 1},
+                    "$push": {
+                        "history": {
+                            "at": now,
+                            "from_status": current["status"],
+                            "status": normalized,
+                            "source": "api",
+                            "note": note,
+                        }
+                    },
+                },
+                return_document=ReturnDocument.AFTER,
+            )
+            if doc:
+                return _format_alert(doc)
+        raise AlertConflict("Alert changed; refresh and retry")
+
+    async def mark_delivered(self, alert_ids: list[str], when: datetime) -> None:
+        """First dashboard-feed API delivery, not a browser-render measurement."""
+        if alert_ids:
+            await self._db[ALERTS].update_many(
+                {
+                    "tenant_id": self.tenant_id,
+                    "alert_id": {"$in": alert_ids},
+                    "first_delivered_at": None,
+                },
+                {"$set": {"first_delivered_at": when}},
+            )
+
+    async def dashboard_records(self, since: datetime) -> tuple[list[dict], list[dict]]:
+        """Thin KPI inputs without applying the UI's feed/list pagination cap."""
+        base = {"tenant_id": self.tenant_id}
+        fields = {
+            "_id": 0,
+            "vehicle_id": 1,
+            "severity": 1,
+            "status": 1,
+            "created_at": 1,
+            "updated_at": 1,
+            "resolved_at": 1,
+        }
+        open_rows = [
+            row
+            async for row in self._db[ALERTS].find(
+                {**base, "status": {"$in": list(ACTIVE_ALERT_STATUSES)}}, fields
+            )
+        ]
+        closed_rows = [
+            row
+            async for row in self._db[ALERTS].find(
+                {
+                    **base,
+                    "status": {"$in": list(RESOLVED_ALERT_STATUSES)},
+                    "$or": [
+                        {"resolved_at": {"$gte": since}},
+                        {"resolved_at": None, "updated_at": {"$gte": since}},
+                    ],
+                },
+                fields,
+            )
+        ]
+        for row in closed_rows:
+            row["updated_at"] = row.get("resolved_at") or row["updated_at"]
+        return open_rows, closed_rows
+
+    async def open_vehicle_severities(self) -> list[dict]:
+        """At most one entry per vehicle/severity, independent of feed length."""
+        cursor = await self._db[ALERTS].aggregate(
+            [
+                {
+                    "$match": {
+                        "tenant_id": self.tenant_id,
+                        "status": {"$in": list(ACTIVE_ALERT_STATUSES)},
+                    }
+                },
+                {
+                    "$group": {
+                        "_id": {"vehicle_id": "$vehicle_id", "severity": "$severity"}
+                    }
+                },
+            ]
         )
-        return _format_alert(doc) if doc else None
+        return [row["_id"] async for row in cursor]
 
     async def active_alert_counts(self) -> dict[str, int]:
         """Unresolved/active alert count per vehicle for this tenant."""
@@ -375,6 +489,11 @@ def _format_alert(doc: dict) -> dict:
         "description": doc.get("description"),
         "source": doc.get("source"),
         "created_at": doc["created_at"],
+        "version": doc.get("version", 0),
+        "history": doc.get("history", []),
+        "ack_at": doc.get("ack_at"),
+        "resolved_at": doc.get("resolved_at"),
+        "first_delivered_at": doc.get("first_delivered_at"),
         "updated_at": doc.get("updated_at"),
     }
 

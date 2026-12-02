@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>System Health · AV Cloud Platform</title>
+    <link rel="stylesheet" href="/assets/report.css" />
+    <script src="/assets/navigation.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <b>AV Cloud Platform</b>
+      <nav aria-label="Primary">
+        <a href="/dashboard">Dashboard</a><a href="/">Vehicles</a
+        ><a href="/alerts">Alert Management</a
+        ><a href="/devices">IoT Device Manager</a>
+      </nav>
+    </header>
+    <main>
+      <h1>System health</h1>
+      <p class="muted">
+        Database reachability, tenant inventory, and API measurements for the
+        shared platform.
+      </p>
+      <div class="toolbar">
+        <label
+          >Tenant
+          <select id="tenant">
+            <option value="t-acme">Acme Logistics</option>
+            <option value="t-beta">Beta Mobility</option>
+          </select></label
+        ><button id="refresh">Refresh</button
+        ><span id="updated" role="status">Loading…</span>
+      </div>
+      <div id="error" role="alert" hidden></div>
+      <div class="grid">
+        <section>
+          <h2>Database checks</h2>
+          <table>
+            <tbody id="checks"></tbody>
+          </table>
+        </section>
+        <section>
+          <h2>Fleet inventory</h2>
+          <table>
+            <tbody id="usage"></tbody>
+          </table>
+        </section>
+        <section>
+          <h2>API measurements</h2>
+          <table>
+            <tbody id="api"></tbody>
+          </table>
+          <p class="muted"><small id="scope"></small></p>
+        </section>
+        <section>
+          <h2>Integration status</h2>
+          <table>
+            <tbody id="integrations"></tbody>
+          </table>
+        </section>
+      </div>
+      <footer>
+        Checks refresh every 10 seconds while visible. API measurements cover
+        this process only and reset when it restarts. A stale fleet heartbeat
+        can mean the simulator or ingest worker is stopped.
+      </footer>
+    </main>
+    <script>
+      const $ = (id) => document.getElementById(id),
+        params = new URLSearchParams(location.search);
+      if (
+        [...$("tenant").options].some((o) => o.value === params.get("tenant"))
+      )
+        $("tenant").value = params.get("tenant");
+      let epoch = 0,
+        controller = null;
+      function rows(id, data) {
+        $(id).replaceChildren();
+        for (const [name, value] of data) {
+          const row = document.createElement("tr"),
+            label = document.createElement("th"),
+            cell = document.createElement("td");
+          label.textContent = name;
+          cell.textContent = value ?? "Unavailable";
+          if (value === "ok" || value === "error")
+            cell.className = "check " + (value === "ok" ? "ok" : "unavailable");
+          row.append(label, cell);
+          $(id).append(row);
+        }
+      }
+      async function refresh() {
+        if (document.hidden) return;
+        const mine = ++epoch;
+        controller?.abort();
+        controller = new AbortController();
+        try {
+          const response = await fetch("/api/v1/system/health", {
+            headers: { "X-Tenant-Id": $("tenant").value },
+            cache: "no-store",
+            signal: controller.signal,
+          });
+          if (response.status !== 200 && response.status !== 503)
+            throw Error(`Health check failed (${response.status})`);
+          const data = await response.json();
+          if (mine !== epoch) return;
+          rows("checks", Object.entries(data.checks));
+          rows("usage", [
+            ["Vehicles", data.usage?.vehicles],
+            ["Sensors", data.usage?.sensors],
+            [
+              "Last fleet heartbeat",
+              data.usage?.last_heartbeat_at
+                ? new Date(data.usage.last_heartbeat_at).toLocaleString()
+                : null,
+            ],
+          ]);
+          rows("api", [
+            ["Tenant request samples", data.api.samples],
+            [
+              "p95 response headers",
+              data.api.p95_ms == null ? null : `${data.api.p95_ms} ms`,
+            ],
+            [
+              "5xx rate",
+              data.api.error_rate == null
+                ? null
+                : `${(100 * data.api.error_rate).toFixed(1)}%`,
+            ],
+          ]);
+          $("scope").textContent = data.api.scope;
+          rows("integrations", Object.entries(data.integrations));
+          $("updated").textContent =
+            `${data.status === "ok" ? "Healthy" : "Service unavailable"} · ${new Date(data.as_of).toLocaleTimeString()}`;
+          $("error").hidden = data.status === "ok";
+          $("error").textContent =
+            "One or more databases are unavailable. Check the services on the deployment host.";
+        } catch (error) {
+          if (mine !== epoch || error.name === "AbortError") return;
+          $("updated").textContent = "Health data is stale";
+          $("error").hidden = false;
+          $("error").textContent = error.message;
+        }
+      }
+      $("tenant").onchange = () => {
+        for (const id of ["checks", "usage", "api", "integrations"])
+          $(id).replaceChildren();
+        history.replaceState(
+          null,
+          "",
+          "?tenant=" + encodeURIComponent($("tenant").value),
+        );
+        refresh();
+      };
+      $("refresh").onclick = refresh;
+      document.addEventListener("visibilitychange", refresh);
+      refresh();
+      setInterval(refresh, 10000);
+    </script>
+  </body>
+</html>

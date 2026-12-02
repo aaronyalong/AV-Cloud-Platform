@@ -9,6 +9,7 @@ from app.auth import current_tenant
 from app.routes.vehicles import require_vehicle
 from avdata.alerts import (
     ALERT_STATUSES,
+    AlertConflict,
     AlertSeverity,
     alert_catalog,
     normalize_alert_status,
@@ -38,6 +39,8 @@ class CreateAlertRequest(BaseModel):
 
 class UpdateAlertStatusRequest(BaseModel):
     status: str = Field(min_length=1)
+    version: int | None = Field(default=None, ge=0)
+    note: str | None = Field(default=None, max_length=1000)
 
     @field_validator("status")
     @classmethod
@@ -115,7 +118,12 @@ async def update_alert_status(
 ) -> dict:
     """Update an alert's status (e.g. ACKNOWLEDGED, RESOLVED, FALSE_ALARM)."""
     docs = TenantDocuments(request.app.state.mongo_db, tenant_id)
-    updated = await docs.update_alert_status(alert_id, body.status)
+    try:
+        updated = await docs.update_alert_status(
+            alert_id, body.status, expected_version=body.version, note=body.note
+        )
+    except AlertConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
     if updated is None:
         raise HTTPException(404, "alert not found")
 
