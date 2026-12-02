@@ -70,12 +70,17 @@ async def log_stats(worker: IngestWorker) -> None:
 
 
 async def monitor_connectivity(worker: IngestWorker, tenant_ids: list[str]) -> None:
+    """Raise and clear disconnect alerts every STATS_INTERVAL_S.
+
+    The first check waits one interval. At startup every vehicle still looks
+    offline from the previous run, until its first heartbeat is stored.
+    """
     while True:
+        await asyncio.sleep(STATS_INTERVAL_S)
         try:
             await worker.check_connectivity_alerts(tenant_ids)
         except Exception:
             logger.exception("Connectivity alert check failed")
-        await asyncio.sleep(STATS_INTERVAL_S)
 
 
 async def main() -> None:
