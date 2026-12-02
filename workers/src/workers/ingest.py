@@ -19,6 +19,9 @@ from workers.queue import MessageQueue
 
 logger = logging.getLogger(__name__)
 
+# Event types that need staff attention, and the alert type each one raises.
+ALERT_FOR_EVENT = {"collision": "Collision Detected"}
+
 
 class IngestWorker:
     def __init__(self, engine: AsyncEngine, mongo_db: AsyncDatabase) -> None:
@@ -64,12 +67,14 @@ class IngestWorker:
                 return "disconnect"
             case "event":
                 try:
-                    EventData.model_validate(envelope.data)
+                    event = EventData.model_validate(envelope.data)
                 except ValidationError:
                     return "rejected"
                 docs = TenantDocuments(self.mongo_db, envelope.tenant_id)
-                stored = await docs.add_event(envelope)
-                return "event" if stored else "duplicate"
+                if not await docs.add_event(envelope):
+                    return "duplicate"
+                await self._raise_alert(docs, envelope, event)
+                return "event"
             case "cmd-ack":
                 try:
                     ack = CommandAck.model_validate(envelope.data)
@@ -92,6 +97,36 @@ class IngestWorker:
         if found:
             self._known_vehicles.add(key)
         return bool(found)
+
+    async def _raise_alert(
+        self, docs: TenantDocuments, envelope: Envelope, event: EventData
+    ) -> None:
+        """Raise an alert for a newly stored event that needs staff attention.
+
+        A vehicle keeps one open alert per type: until it is resolved, further
+        events of that type are stored without raising another alert. The
+        alert's id is the event's msg_id, which links the two.
+        """
+        alert_type = ALERT_FOR_EVENT.get(event.type)
+        if alert_type is None:
+            return
+        open_alerts = await docs.alerts(
+            vehicle_id=envelope.vehicle_id, active_only=True
+        )
+        if any(alert["alert_type"] == alert_type for alert in open_alerts):
+            return
+        speed = envelope.data.get("speed_kmh")
+        await docs.create_alert(
+            alert_id=envelope.msg_id,
+            vehicle_id=envelope.vehicle_id,
+            alert_type=alert_type,
+            severity=event.severity,
+            description="Reported by the vehicle"
+            + (f" at {speed} km/h." if speed is not None else "."),
+            source="vehicle-event",
+            created_at=envelope.ts,
+        )
+        self.stats["alert"] += 1
 
     async def _record_heartbeat(self, envelope: Envelope) -> None:
         # GREATEST ignores NULLs and stops a replayed old heartbeat moving time back.

@@ -7,6 +7,7 @@ import pytest
 from sqlalchemy import text
 
 from avdata.messages import Envelope
+from avdata.mongo import TenantDocuments
 from avdata.postgres import tenant_transaction
 from workers.queue import InProcessQueue
 from workers.simulator import Simulator
@@ -141,3 +142,47 @@ async def test_duplicate_event_is_stored_once(worker):
 
 async def test_event_without_type_is_rejected(worker):
     assert await worker.handle(message("event", data={"severity": "low"})) == "rejected"
+
+
+async def alerts(worker, tenant="t-acme"):
+    return await TenantDocuments(worker.mongo_db, tenant).alerts()
+
+
+async def test_collision_event_raises_one_alert(worker):
+    event = message(
+        "event", data={"type": "collision", "severity": "high", "speed_kmh": 42.5}
+    )
+    await worker.handle(event)
+    await worker.handle(event)  # a replay must not raise a second alert
+
+    (alert,) = await alerts(worker)
+    assert alert["alert_id"] == event["msg_id"]
+    assert (alert["vehicle_id"], alert["alert_type"]) == (
+        "veh-07",
+        "Collision Detected",
+    )
+    assert (alert["severity"], alert["status"]) == ("high", "ACTIVE")
+    assert (alert["source"], alert["created_at"]) == ("vehicle-event", T0)
+    assert await alerts(worker, "t-beta") == []
+    assert worker.stats["alert"] == 1
+
+
+async def test_open_alert_suppresses_repeats_until_resolved(worker):
+    collision = {"type": "collision", "severity": "low"}
+    await worker.handle(message("event", data=collision))
+    await worker.handle(message("event", data=collision))
+    await worker.handle(message("event", data=collision, vehicle="veh-09"))
+    assert sorted(a["vehicle_id"] for a in await alerts(worker)) == ["veh-07", "veh-09"]
+    assert await worker.mongo_db["events"].count_documents({}) == 3
+
+    docs = TenantDocuments(worker.mongo_db, "t-acme")
+    first = next(a for a in await docs.alerts() if a["vehicle_id"] == "veh-07")
+    await docs.update_alert_status(first["alert_id"], "RESOLVED")
+    await worker.handle(message("event", data=collision))
+    assert len(await docs.alerts(vehicle_id="veh-07", active_only=True)) == 1
+    assert len(await docs.alerts(vehicle_id="veh-07")) == 2
+
+
+async def test_other_event_types_raise_no_alert(worker):
+    assert await worker.handle(message("event", data={"type": "door_open"})) == "event"
+    assert await alerts(worker) == []
