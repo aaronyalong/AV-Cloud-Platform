@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 from pymongo.asynchronous.database import AsyncDatabase
 
 from avdata.media import MediaKey, MediaKeyError, MediaStore
+from avdata.messages import scenario_name
 from avdata.mongo import TenantDocuments
 from workers.audio import AudioError, AudioModel, load_model
 
@@ -119,6 +120,8 @@ class AudioDetector:
             evidence={"audio": event["data"]["evidence"]["audio"]},
             confidence=detection["confidence"],
             model_version=f"{MODEL_NAME} {self.model.version}",
+            run_id=event["run_id"],
+            scenario=scenario_name(event["data"]),
         )
         self.stats["alert"] += 1
 

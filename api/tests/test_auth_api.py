@@ -218,6 +218,11 @@ def test_permission_rules_cover_reads_changes_and_unlisted_routes():
         == "ingest:write"
     )
     assert required_permission("POST", "/internal/v1/ingest") == "ingest:write"
+    assert required_permission("PUT", "/api/v1/media/upload") == "ingest:write"
+    assert (
+        required_permission("GET", "/internal/v1/vehicles/v/commands")
+        == "commands:read"
+    )
     # A change no rule names is refused for every role.
     unlisted = required_permission("DELETE", "/api/v1/vehicles/v")
     assert all(unlisted not in granted for granted in PERMISSIONS.values())

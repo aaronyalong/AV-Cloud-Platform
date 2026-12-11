@@ -70,6 +70,7 @@
   .detail-meta .k { font-size: 12px; color: var(--muted); }
   .detail-desc { margin-top: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; font-size: 14px; }
   .detail-desc .k { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  .scenario-line { font-size: 12px; color: var(--muted); margin-top: 2px; }
   .evidence-box { margin-top: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; display: grid; gap: 10px; }
   .evidence-box audio { width: 100%; height: 36px; }
   .evidence-box img { max-width: 100%; border-radius: 6px; border: 1px solid var(--line); display: block; }
@@ -160,6 +161,8 @@
         <div><div class="k">Alert ID</div><div class="mono" id="d-id">–</div></div>
         <div><div class="k">Confidence</div><div id="d-confidence">–</div></div>
         <div><div class="k">Assignee</div><div id="d-assignee">–</div></div>
+        <div><div class="k">Scenario</div><div id="d-scenario">–</div></div>
+        <div><div class="k">Simulation run</div><div class="mono" id="d-run">–</div></div>
       </div>
       <div class="detail-desc">
         <div class="k">Description</div>
@@ -313,9 +316,17 @@ function renderAlertsTable(alerts, asOf) {
     const statusTd = document.createElement("td");
     statusTd.append(statusPill(a.status));
 
+    const typeTd = cell(a.alert_type);
+    if (a.scenario) {
+      const scenario = document.createElement("div");
+      scenario.className = "scenario-line";
+      scenario.textContent = `Scenario: ${a.scenario}`;
+      typeTd.append(scenario);
+    }
+
     tr.append(
       cell(a.vehicle_id, "mono"),
-      cell(a.alert_type),
+      typeTd,
       sevTd,
       statusTd,
       cell(ago(a.created_at, asOf), "muted"),
@@ -368,6 +379,8 @@ function renderDetail(alert) {
     ? `${Math.round(alert.confidence * 100)}%${alert.model_version ? ` (${alert.model_version})` : ""}`
     : "–";
   $("d-assignee").textContent = alert.assignee || "Unassigned";
+  $("d-scenario").textContent = alert.scenario || "–";
+  $("d-run").textContent = alert.run_id || "–";
 
   const desc = $("d-description");
   desc.className = alert.description ? "" : "muted";

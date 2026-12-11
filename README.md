@@ -68,6 +68,7 @@ Things to try:
 | Alert history | In **Alert Management**, choose **All alerts and history**, select a closed alert, and review its status changes and notes. |
 | Live status and telemetry | On the **Vehicles** page, click a vehicle row. The page refreshes every 2 seconds. |
 | Alert to resolution | Open **Alert Management** and select a collision alert. Click **Send pull-over**: the command shows **Sent**, then **Acked**. Then click **Resolve**. |
+| A scripted scenario | `uv run python -m workers.agent --scenario emergency-vehicle` in a second terminal. `carla-01` comes online, and 8 seconds later its alert appears with the scenario's name, a description, and the sound clip. See [Rehearse without CARLA](#rehearse-without-carla). |
 | Manual alert | Open **Alert Simulator**, pick a vehicle and alert type, and click **Generate Alert**. |
 | Sensors | Open **IoT Device Manager**, select a vehicle and a sensor, change a setting, and run diagnostics. |
 | Tenant isolation | Switch the tenant picker to `t-beta`: only Beta Mobility's two vehicles are visible. |
@@ -100,28 +101,72 @@ Tested on a `t3.small` instance running Ubuntu 26.04 with 20 GiB of storage.
 
 ## Connect CARLA or another vehicle agent
 
-The vehicle `carla-01` in tenant `t-acme` is registered for an outside agent. The simulator does not drive it, so everything shown for it comes from what the agent sends. Until it sends a heartbeat it shows as **Never connected**.
+The vehicle `carla-01` in tenant `t-acme` is registered for an outside agent, such as a CARLA bridge. The simulator does not drive it, so everything shown for it comes from what the agent sends. Until it sends a heartbeat it shows as **Never connected**.
 
-Post one message at a time to `POST /internal/v1/ingest` with the header `X-Tenant-Id: t-acme`:
+### What the agent does
 
-```bash
-curl -X POST http://<address>:8000/internal/v1/ingest \
-  -H 'X-Tenant-Id: t-acme' -H 'Content-Type: application/json' \
-  -d '{"schema":"sv.v1","msg_id":"<a new id for every message>","tenant_id":"t-acme",
-       "vehicle_id":"carla-01","run_id":"carla-run-1","ts":"2026-12-02T21:30:00Z",
-       "channel":"heartbeat","data":{}}'
-```
-
-A reply of `202` with `"outcome"` naming the channel means it was stored. `422` means the message was malformed or the vehicle is not registered.
+1. **Sign in.** `POST /api/v1/auth/login` with `{"email": "edge-agent@example.com"}`. Send the returned token on every call as `Authorization: Bearer <token>`. It lasts 8 hours. While `AUTH_REQUIRED` is unset, the header `X-Tenant-Id: t-acme` works in its place.
+2. **Send messages.** Post one message at a time to `POST /internal/v1/ingest`:
+   ```bash
+   curl -X POST http://<address>:8000/internal/v1/ingest \
+     -H 'Authorization: Bearer <token>' -H 'Content-Type: application/json' \
+     -d '{"schema":"sv.v1","msg_id":"<a new id for every message>","tenant_id":"t-acme",
+          "vehicle_id":"carla-01","run_id":"carla-run-1","ts":"2026-12-02T21:30:00Z",
+          "channel":"heartbeat","data":{}}'
+   ```
+   A reply of `202` with `"outcome"` naming the channel means it was stored. `422` means the message was malformed or the vehicle is not registered.
+3. **Upload evidence.** `PUT /api/v1/media/upload?key=t-acme/<run_id>/carla-01/audio/<file>.wav` with the file as the request body (10 MiB at most). Name that key in an event's `evidence`.
+4. **Obey commands.** Every second, `GET /internal/v1/vehicles/carla-01/commands?status=SENT`. Act on each one (`PULL_OVER` or `SLOW_DOWN`), then `POST /internal/v1/vehicles/carla-01/commands/<command_id>/ack` with `{"status": "ACKED"}` or `"REJECTED"`. A command not answered within 60 seconds shows as **Expired**.
 
 | Channel | When to send | `data` |
 |---|---|---|
 | `heartbeat` | Every 10 s. The vehicle shows **Online** for 30 s after each one. | `{}` |
 | `telemetry` | Twice a second | `speed_kmh`, `x`, `y`, `heading_deg`, `throttle` (0 to 1), `brake` (0 to 1), `steer` (-1 to 1). All seven are required. |
-| `event` | When something happens | `type` (`collision` raises an alert) and `severity` (`low`, `medium`, or `high`). Other fields, such as `speed_kmh`, are kept. |
+| `event` | When something happens | `type` and `severity` (`low`, `medium`, or `high`), plus the optional fields below |
 | `disconnect` | On a clean shutdown | `{}` |
 
 `ts` is the time of the reading in UTC, and `msg_id` must be new for every message: a repeated id is stored once. `x` and `y` are in metres, so CARLA's own coordinates can be sent as they are. To register more vehicles, add them to `EXTERNAL_FLEET` in `workers/src/workers/seed.py` and restart the demo.
+
+### Events and the alerts they raise
+
+There are two ways for a scenario to become an alert.
+
+- **The vehicle says what happened.** An event of one of these types raises its alert at once: `collision`, `harsh_braking`, `glass_break`, `vehicle_alarm`, `emergency_audio`, `passenger_sound`, `animal_sound`.
+- **The vehicle uploads a sound and the audio model decides.** Upload a WAV clip, then send an event of type `audio_clip` with `"evidence": {"audio": "<key>"}`. The model analyses it within a second or two and raises an alert if it hears a siren, a car horn, or breaking glass (see [Audio detection](#audio-detection)).
+
+Optional event fields, all shown on the alert:
+
+| Field | Shown as |
+|---|---|
+| `scenario` | The scenario's name, in the alert list, the dashboard feed, and the alert's details (80 characters at most) |
+| `description` | The alert's text. Without it the text is "Reported by the vehicle at N km/h." An audio alert writes its own text from what the model heard. |
+| `evidence` | `{"audio": "<key>"}` and `{"frame": "<key>"}` give the alert a sound player and a picture |
+| `speed_kmh`, `confidence`, `model_version` | Used in the text and the details |
+
+The message's `run_id` is shown on the alert as its simulation run. A vehicle keeps one open alert of each type, so resolve an alert before playing the same scenario again.
+
+### Rehearse without CARLA
+
+A stand-in agent plays named scenarios for `carla-01` through exactly the calls above. With `make demo` running:
+
+```bash
+uv run python -m workers.agent --list
+uv run python -m workers.agent --scenario emergency-vehicle
+uv run python -m workers.agent --scenario collision --url http://<address>:8000
+```
+
+| Scenario | What the vehicle sends | Alert |
+|---|---|---|
+| `collision` | A `collision` event with the sound of the impact as evidence, then stops | Collision Detected (high) |
+| `emergency-vehicle` | A clip of a siren | Emergency Audio Detected (high) |
+| `break-in` | A clip of breaking glass, while parked | Glass Break-in Detected (high) |
+| `horn` | A clip of a car horn | Vehicle Alarm Triggered (medium) |
+| `harsh-braking` | A `harsh_braking` event, braking from 45 to 8 km/h | Harsh Braking (medium) |
+| `normal` | A clip of ordinary road noise | None |
+
+The scenario happens 8 seconds in (`--lead`), and the vehicle keeps driving and answering commands for 2 minutes (`--duration`). Send it a pull-over from the alert and it stops and acknowledges. The motion and the clips are scripted, and the clips are dataset recordings: this checks the platform, it does not simulate driving.
+
+The agent is one file, `workers/src/workers/agent.py`, and needs only the Python standard library. Its `VehicleClient` class holds every call a real bridge makes, so it can be copied next to CARLA together with the clips in `workers/src/workers/audio_clips/`.
 
 ## AWS services
 
@@ -171,7 +216,7 @@ Open **Sign in** in the navigation (or `/login`) and pick a demo user. The page 
 | AI engineer | View, create test alerts, export statistics |
 | Vehicle owner | View only, and only the vehicles they own. The demo owner owns `veh-07`. |
 
-Signed out, every page works as before with the tenant picker. To make sign-in mandatory, set `AUTH_REQUIRED=true` in `.env`; a signed-out visit then goes to the sign-in page. The rules are in one table in `api/app/auth.py`. An external vehicle agent signs in as `edge-agent@example.com` through `POST /api/v1/auth/login`.
+Signed out, every page works as before with the tenant picker. To make sign-in mandatory, set `AUTH_REQUIRED=true` in `.env`; a signed-out visit then goes to the sign-in page. The rules are in one table in `api/app/auth.py`. An external vehicle agent signs in as `edge-agent@example.com` through `POST /api/v1/auth/login`. That account may only send vehicle data, upload clips, and read and answer its vehicle's commands.
 
 ## API
 
@@ -191,6 +236,9 @@ All routes need a sign-in token or an `X-Tenant-Id` header (see [Sign-in and rol
 | GET, POST | `/api/v1/alerts` | List or create alerts |
 | GET, PATCH | `/api/v1/alerts/{alert_id}` | Read history or change status; optional `version` prevents lost updates, and `note` records context |
 | GET, POST | `/internal/v1/vehicles/{vehicle_id}/commands` | List or send pull-over and slow-down commands. Sending returns 409 if the vehicle is offline. |
+| POST | `/internal/v1/vehicles/{vehicle_id}/commands/{command_id}/ack` | A vehicle agent's answer to a command |
+| POST | `/internal/v1/ingest` | One message from a vehicle agent |
+| PUT | `/api/v1/media/upload` | Store a sound clip or camera frame from a vehicle agent |
 | GET, POST | `/api/v1/vehicles/{vehicle_id}/devices` | List or register sensors |
 | PUT | `/api/v1/vehicles/{vehicle_id}/config` | Change a sensor's settings |
 | GET | `/api/v1/vehicles/{vehicle_id}/connectivity` | Sensor connectivity |
@@ -221,9 +269,8 @@ Things to know:
 ## Not built yet
 
 - **Real sign-in:** the demo users have no passwords, and signed-out callers can still name any tenant in a header unless `AUTH_REQUIRED` is set. Pages don't yet hide the buttons a role can't use (the API refuses them).
-- **CARLA:** the eight fleet vehicles are simulated in Python. `carla-01` is registered for a CARLA bridge (see [Connect CARLA or another vehicle agent](#connect-carla-or-another-vehicle-agent)), but the bridge itself is not in this repo.
+- **CARLA:** the eight fleet vehicles are simulated in Python. `carla-01` is registered for a CARLA bridge (see [Connect CARLA or another vehicle agent](#connect-carla-or-another-vehicle-agent)), but the bridge itself is not in this repo. The stand-in agent here scripts the vehicle's motion and plays dataset recordings.
 - **Audio from the simulation:** the audio model is real, but the clips vehicles upload are dataset recordings, not sound captured in CARLA. The model is small and knows three hazard sounds.
 - **Managed AWS services:** S3, SQS, and SNS can be switched on (see [AWS services](#aws-services)). IoT Core, Cognito, and DocumentDB are still replaced by the local stand-ins above.
-- **Command expiry:** a vehicle command that is never acknowledged stays **Sent**.
 - **More of the dashboard design:** model registry/deployment, authenticated roles, preferences, asynchronous exports, and rollup caching remain future integration work. Statistics and service health now use the shared platform directly.
 - **Measurement scope:** first API delivery is recorded when an alert enters the dashboard feed; it is not browser display latency. Health metrics cover recent requests in one API process and reset on restart.

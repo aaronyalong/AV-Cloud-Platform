@@ -288,8 +288,14 @@ class TenantDocuments:
         confidence: float | None = None,
         model_version: str | None = None,
         assignee: str | None = None,
+        run_id: str | None = None,
+        scenario: str | None = None,
     ) -> dict:
-        """Create and store a tenant-scoped alert."""
+        """Create and store a tenant-scoped alert.
+
+        run_id and scenario say which simulation run and scripted scenario the
+        alert came from, when the vehicle reported them.
+        """
         if not vehicle_id:
             raise ValueError("vehicle_id is required")
 
@@ -332,6 +338,10 @@ class TenantDocuments:
             doc["model_version"] = model_version
         if cleaned_assignee is not None:
             doc["assignee"] = cleaned_assignee
+        if run_id:
+            doc["run_id"] = run_id
+        if scenario:
+            doc["scenario"] = scenario
         await self._db[ALERTS].insert_one(doc)
         return _format_alert(doc)
 
@@ -699,6 +709,8 @@ def _format_alert(doc: dict) -> dict:
         "confidence": doc.get("confidence"),
         "model_version": doc.get("model_version"),
         "assignee": doc.get("assignee"),
+        "run_id": doc.get("run_id"),
+        "scenario": doc.get("scenario"),
         "created_at": doc["created_at"],
         "version": doc.get("version", 0),
         "history": doc.get("history", []),

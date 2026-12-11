@@ -60,7 +60,7 @@ ROLE_LABELS = {
     "edge_agent": "Edge agent",
 }
 
-_READ = {"fleet:read", "alerts:read"}
+_READ = {"fleet:read", "alerts:read", "commands:read"}
 PERMISSIONS: dict[str, frozenset[str]] = {
     "platform_admin": frozenset(
         _READ | {"stats:read", "stats:export", "health:read", "tenants:switch"}
@@ -78,7 +78,8 @@ PERMISSIONS: dict[str, frozenset[str]] = {
     "support_staff": frozenset(_READ | {"alerts:act", "stats:read"}),
     "ai_engineer": frozenset(_READ | {"alerts:simulate", "stats:read", "stats:export"}),
     "vehicle_owner": frozenset(_READ),  # and only for the vehicles they own
-    "edge_agent": frozenset({"ingest:write"}),
+    # A vehicle agent sends data and clips, and reads and answers its commands.
+    "edge_agent": frozenset({"ingest:write", "commands:read"}),
 }
 
 # Page -> the permission needed to open it. The navigation hides the rest.
@@ -98,6 +99,8 @@ RULES: tuple[tuple[frozenset[str], re.Pattern[str], str], ...] = tuple(
     for methods, pattern, permission in (
         ("POST", r"^/internal/v1/ingest$", "ingest:write"),
         ("POST", r"^/internal/v1/vehicles/[^/]+/commands/[^/]+/ack$", "ingest:write"),
+        ("PUT", r"^/api/v1/media/upload$", "ingest:write"),
+        ("GET", r"^/internal/v1/vehicles/[^/]+/commands$", "commands:read"),
         ("POST", r"^/internal/v1/vehicles/", "commands:send"),
         ("POST", r"^/api/v1/alerts", "alerts:simulate"),
         ("PATCH PUT", r"^/api/v1/alerts", "alerts:act"),
