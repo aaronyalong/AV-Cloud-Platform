@@ -117,21 +117,30 @@ class VehicleClient:
         )
         self.token = reply["token"]
 
-    def send(self, channel: str, data: dict | None = None) -> str:
-        """Send one message. Returns what the platform did with it, such as
-        "telemetry", or "duplicate" for a message id it has stored before."""
-        message = {
+    def message(
+        self, channel: str, data: dict | None = None, ts: datetime | None = None
+    ) -> dict:
+        """A new message from this vehicle, with an id of its own."""
+        return {
             "schema": SCHEMA_VERSION,
             "msg_id": uuid.uuid4().hex,
             "tenant_id": self.tenant_id,
             "vehicle_id": self.vehicle_id,
             "run_id": self.run_id,
-            "ts": datetime.now(UTC).isoformat(),
+            "ts": (ts or datetime.now(UTC)).isoformat(),
             "channel": channel,
             "data": data or {},
         }
+
+    def post(self, message: dict) -> str:
+        """Deliver a message. Returns what the platform did with it, such as
+        "telemetry", or "duplicate" for a message id it has stored before."""
         reply = self._call("POST", "/internal/v1/ingest", json_body=message)
         return reply["outcome"]
+
+    def send(self, channel: str, data: dict | None = None) -> str:
+        """Build one message and deliver it."""
+        return self.post(self.message(channel, data))
 
     def heartbeat(self) -> str:
         return self.send("heartbeat")

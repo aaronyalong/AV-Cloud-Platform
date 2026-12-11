@@ -18,7 +18,7 @@ Simulated vehicles send telemetry, heartbeats, and events. The platform stores t
 | System dashboard | `/dashboard`, `/statistics`, `/system-health` | `api/app/routes/dashboard.py`, `statistics.py`, `system.py`; HTML pages share the team API and databases. |
 | Model deployment | `/models` | `api/app/routes/models.py`, `avdata/src/avdata/models.py`, `workers/src/workers/detection.py`, `audio.py` |
 
-The integrated team application is started from the repository root with `make demo`. See [TEAM_HANDOFF.md](TEAM_HANDOFF.md) for the component contracts, verification, deployment update, and remaining work. The original `smartfleet-dashboard/` component is preserved as a reference; it is not required by the shared application.
+The integrated team application is started from the repository root with `make demo`. See [DEMO_RUNBOOK.md](DEMO_RUNBOOK.md) for how to run the final demo step by step, and [TEAM_HANDOFF.md](TEAM_HANDOFF.md) for the component contracts and remaining work. The original `smartfleet-dashboard/` component is preserved as a reference; it is not required by the shared application.
 
 ## How it works
 
@@ -289,6 +289,30 @@ All routes need a sign-in token or an `X-Tenant-Id` header (see [Sign-in and rol
 
 The device routes also need `X-User-Role: staff` or `owner`. `owner` is read-only.
 
+## Measurements
+
+`scripts/measure.py` measures the running platform. It acts as `carla-01` through the same HTTP calls a CARLA bridge makes, and reads the results back through the API the pages use.
+
+```bash
+make demo ARGS="--calm"            # in one terminal
+make reset                         # in another
+uv run python scripts/measure.py   # about 3 minutes; add --url http://<address>:8000 for another machine
+```
+
+Results on 2026-12-10, with everything on one laptop (AMD Ryzen 7 PRO 8840U, 16 threads, 29 GiB of memory), so they include no network delay:
+
+| Measurement | Result |
+|---|---|
+| Event that names what happened (a collision), from sending it to reading its alert from the API | Median 12 ms, 95th percentile 13 ms, 30 trials |
+| Sound clip the audio model classifies, from sending it to reading its alert from the API | Median 619 ms, 95th percentile 964 ms, 30 trials |
+| 300 telemetry samples and 300 events, each sent 3 times over 8 connections at once | 300 samples and 300 events stored; the other 1,200 sends were answered `duplicate` |
+| Ingestion over HTTP during that test | 487 messages a second |
+| Shown **Stale** after the last heartbeat | 30.2 s (the rule is 30 s) |
+| Shown **Offline** after the last heartbeat | 90.1 s (the rule is 90 s) |
+| Disconnect alert after the vehicle showed Offline | 2.1 s (checked every 10 s) |
+
+The audio alert takes longer because the detection worker looks for new clips once a second; the fastest trial, which arrived just before a look, took 126 ms in all. The dashboard then shows a new alert at its next refresh, up to 2 seconds later, which these figures leave out.
+
 ## Development
 
 ```bash
@@ -311,7 +335,7 @@ Things to know:
 
 ## Not built yet
 
-- **Real sign-in:** the demo users have no passwords, and signed-out callers can still name any tenant in a header unless `AUTH_REQUIRED` is set. Pages don't yet hide the buttons a role can't use (the API refuses them).
+- **Real sign-in:** the demo users have no passwords, and signed-out callers can still name any tenant in a header unless `AUTH_REQUIRED` is set. The Alert Management and Vehicles pages hide the alert and command buttons a role can't use; other pages still show theirs, and the API refuses them.
 - **CARLA:** the eight fleet vehicles are simulated in Python. `carla-01` is registered for a CARLA bridge (see [Connect CARLA or another vehicle agent](#connect-carla-or-another-vehicle-agent)), but the bridge itself is not in this repo. The stand-in agent here scripts the vehicle's motion and plays dataset recordings.
 - **Audio from the simulation:** the audio model is real, but the clips vehicles upload are dataset recordings, not sound captured in CARLA. The model is small and knows five hazard sounds at most.
 - **Managed AWS services:** S3, SQS, and SNS can be switched on (see [AWS services](#aws-services)). IoT Core, Cognito, and DocumentDB are still replaced by the local stand-ins above.

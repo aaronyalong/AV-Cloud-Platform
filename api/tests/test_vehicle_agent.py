@@ -19,6 +19,15 @@ from workers.seed import seed_demo_fleet
 
 ACME = {"X-Tenant-Id": "t-acme"}
 VEHICLE = "carla-01"
+SAMPLE = {
+    "speed_kmh": 30.0,
+    "x": 10.0,
+    "y": 20.0,
+    "heading_deg": 90.0,
+    "throttle": 0.2,
+    "brake": 0.0,
+    "steer": 0.0,
+}
 
 
 @pytest.fixture(scope="module")
@@ -128,6 +137,13 @@ def test_agent_works_with_the_tenant_header_when_sign_in_is_optional(api):
     client = agent(api, "run-header", signed_in=False)
     assert client.heartbeat() == "heartbeat"
     assert client.pending_commands() == []
+
+
+def test_a_message_delivered_twice_is_stored_once(api):
+    client = agent(api, "run-agent-resend")
+    message = client.message("telemetry", SAMPLE)
+    assert [client.post(message), client.post(message)] == ["telemetry", "duplicate"]
+    assert client.send("telemetry", SAMPLE) == "telemetry"  # a new id each time
 
 
 def test_siren_scenario_becomes_an_audio_alert_with_text_and_sound(
