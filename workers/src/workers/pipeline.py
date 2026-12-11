@@ -3,6 +3,7 @@
     uv run --env-file .env python -m workers.pipeline
     uv run --env-file .env python -m workers.pipeline --stop veh-09
     uv run --env-file .env python -m workers.pipeline --replay-duplicates 20
+    uv run --env-file .env python -m workers.pipeline --calm
 
 The audio detector runs alongside them, classifying the sound clips the
 vehicles upload, and the alert notifier announces new high-severity alerts.
@@ -63,6 +64,12 @@ def parse_args() -> argparse.Namespace:
         default=15.0,
         metavar="SECONDS",
         help="when the replay happens (default 15)",
+    )
+    parser.add_argument(
+        "--calm",
+        action="store_true",
+        help="the simulated vehicles only drive: no collisions or sound clips,"
+        " so the only alerts are the ones a scenario raises",
     )
     return parser.parse_args()
 
@@ -152,6 +159,7 @@ async def main() -> None:
         traffic=True,
         # Vehicles only upload sound clips when something will analyse them.
         media_store=media_store if detector else None,
+        calm=args.calm,
     )
 
     stopping = asyncio.Event()

@@ -540,7 +540,9 @@ def main() -> None:
                 f"Audio model {scenario.needs_model} or later must be deployed: "
                 "earlier versions were not taught this sound."
             )
-        say("A vehicle keeps one open alert of each type, so resolve an earlier one.")
+        say(
+            "A vehicle keeps one open alert of each type: resolve an earlier one, or `make reset`."
+        )
     else:
         say("Expect no alert.")
 

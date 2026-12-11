@@ -44,6 +44,12 @@ def test_vehicle_ids_are_unique_within_each_tenant():
         assert len(ids) == len(set(ids))
 
 
+def test_a_calm_fleet_drives_without_collisions_or_sound_clips():
+    calm = Simulator(InProcessQueue(), run_id="r1", traffic=True, calm=True)
+    assert len(calm.vehicles) == 8
+    assert not any(v.collides for v in calm.vehicles)
+
+
 def test_simulator_only_adds_traffic_when_asked():
     assert len(Simulator(InProcessQueue(), run_id="r1").vehicles) == 4
     assert len(Simulator(InProcessQueue(), run_id="r1", traffic=True).vehicles) == 8

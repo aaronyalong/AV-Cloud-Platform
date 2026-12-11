@@ -622,6 +622,26 @@ class TenantDocuments:
         cursor = await self._db[ALERTS].aggregate(pipeline)
         return {doc["_id"]: int(doc["count"]) async for doc in cursor}
 
+    async def history_counts(self) -> dict[str, int]:
+        """How many alerts, events, and telemetry buckets this tenant has stored."""
+        return {
+            name: await self._db[name].count_documents({"tenant_id": self.tenant_id})
+            for name in (ALERTS, EVENTS, TELEMETRY)
+        }
+
+    async def clear_history(self) -> dict[str, int]:
+        """Delete this tenant's alerts, events, and telemetry, and put its alert
+        rules back to the defaults. For resetting a demo; returns what was deleted.
+        """
+        deleted = {}
+        for name in (ALERTS, EVENTS, TELEMETRY):
+            result = await self._db[name].delete_many({"tenant_id": self.tenant_id})
+            deleted[name] = result.deleted_count
+        await self._db[ALERT_RULES].delete_one(
+            {"_id": self.tenant_id, "tenant_id": self.tenant_id}
+        )
+        return deleted
+
     async def get_alert_preferences(self) -> dict:
         """Per-tenant alert subscriptions and minimum confidence thresholds."""
         all_types = [

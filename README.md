@@ -76,6 +76,7 @@ Things to try:
 | Manual alert | Open **Alert Simulator**, pick a vehicle and alert type, and click **Generate Alert**. |
 | Sensors | Open **IoT Device Manager**, select a vehicle and a sensor, change a setting, and run diagnostics. |
 | Tenant isolation | Switch the tenant picker to `t-beta`: only Beta Mobility's two vehicles are visible. |
+| A clean start | `make reset` clears alerts and history; `make demo ARGS="--calm"` runs a fleet that raises no alerts of its own. See [A clean start for a demo](#a-clean-start-for-a-demo). |
 | Lost connection | `make demo ARGS="--stop veh-09"`. veh-09 goes silent after 20 s, then shows **Stale**, then **Offline**. |
 | Duplicates stored once | `make demo ARGS="--replay-duplicates 20"`. The worker's log shows `'duplicate': 20`. |
 | Tests | `make test` |
@@ -147,7 +148,7 @@ Optional event fields, all shown on the alert:
 | `evidence` | `{"audio": "<key>"}` and `{"frame": "<key>"}` give the alert a sound player and a picture |
 | `speed_kmh`, `confidence`, `model_version` | Used in the text and the details |
 
-The message's `run_id` is shown on the alert as its simulation run. A vehicle keeps one open alert of each type, so resolve an alert before playing the same scenario again.
+The message's `run_id` is shown on the alert as its simulation run. A vehicle keeps one open alert of each type, so resolve an alert before playing the same scenario again, or clear everything with `make reset` (see [A clean start for a demo](#a-clean-start-for-a-demo)).
 
 ### Rehearse without CARLA
 
@@ -169,6 +170,18 @@ uv run python -m workers.agent --scenario collision --url http://<address>:8000
 | `child-left-behind` | A clip of a baby crying, while parked | Passenger Sound Detected (high), once model 2.0 is deployed |
 | `pet-left-behind` | A clip of a dog barking, while parked | Animal Sound Detected (medium), once model 2.0 is deployed |
 | `normal` | A clip of ordinary road noise | None |
+
+### A clean start for a demo
+
+```bash
+make demo ARGS="--calm"       # the simulated vehicles only drive
+make reset                    # in a second terminal, before each run-through
+make reset ARGS="--dry-run"   # only count what would be cleared
+```
+
+`--calm` stops the simulated vehicles reporting collisions and uploading sound clips, so the only alerts on the dashboard are the ones a scenario raises. Without it, they raise an alert of their own every 40 seconds or so.
+
+`make reset` clears every demo tenant's alerts, events, telemetry, and commands, puts the alert rules back to their defaults, and deploys audio model 1.0 again if another version was in use. A vehicle that is not connected goes back to **Never connected**, so it raises no disconnect alert. Tenants, vehicles, sensors, the deployment history, and uploaded media are kept. It is safe while `make demo` is running: the vehicles keep driving, and their telemetry builds up again.
 
 The scenario happens 8 seconds in (`--lead`), and the vehicle keeps driving and answering commands for 2 minutes (`--duration`). Send it a pull-over from the alert and it stops and acknowledges. The motion and the clips are scripted, and the clips are dataset recordings: this checks the platform, it does not simulate driving.
 
