@@ -3,35 +3,24 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>Statistics · AV Cloud Platform</title>
-    <link rel="stylesheet" href="/assets/report.css" />
+    <title>Fleet Statistics · AV Cloud Platform</title>
+    <link rel="stylesheet" href="/assets/app.css" />
     <script src="/assets/auth.js"></script>
-    <script src="/assets/navigation.js" defer></script>
   </head>
   <body>
-    <header>
-      <b>AV Cloud Platform</b>
-      <nav aria-label="Primary">
-        <a href="/dashboard">Dashboard</a><a href="/">Vehicles</a
-        ><a href="/alerts">Alert Management</a
-        ><a href="/devices">IoT Device Manager</a
-        ><a href="/statistics" class="active" aria-current="page">Statistics</a>
-      </nav>
-    </header>
+    <script src="/assets/shell.js"></script>
     <main>
-      <h1>Fleet statistics</h1>
-      <p class="muted">
-        Live reports from the same alerts used by the dashboard and Alert
-        Management. All chart times are UTC.
-      </p>
+      <div class="page-head">
+        <div>
+          <h1>Fleet Statistics</h1>
+          <p>
+            Alert counts and response times for the chosen window, from the
+            same alerts the Dashboard and Alert Management show. Times are UTC.
+          </p>
+        </div>
+      </div>
       <div class="toolbar">
         <label
-          >Tenant
-          <select id="tenant">
-            <option value="t-acme">Acme Logistics</option>
-            <option value="t-beta">Beta Mobility</option>
-          </select></label
-        ><label
           >Window
           <select id="window">
             <option value="1">Last 24 hours</option>
@@ -44,9 +33,8 @@
             <option value="type">Alert type</option>
             <option value="severity">Severity</option>
           </select></label
-        ><button id="refresh">Refresh</button
-        ><button id="export">Export CSV</button
-        ><span id="updated" role="status" class="muted">Loading…</span>
+        ><button type="button" id="refresh">Refresh</button
+        ><button type="button" id="export">Export CSV</button>
       </div>
       <div id="error" role="alert" hidden></div>
       <div class="cards" id="summary"></div>
@@ -62,10 +50,9 @@
           </table>
           <p class="muted">
             <small
-              >First API delivery is when an alert first enters the dashboard
-              feed. It does not measure browser rendering. Missing measurements
-              display as unavailable. False-alarm rate describes reviewed
-              alerts, not model accuracy.</small
+              >First delivery is when an alert first reaches the dashboard
+              feed, not when the browser draws it. The false-alarm rate
+              describes alerts staff reviewed, not model accuracy.</small
             >
           </p>
         </section>
@@ -79,7 +66,7 @@
             <caption id="timeline-caption"></caption>
             <thead>
               <tr>
-                <th>Bucket start (UTC)</th>
+                <th>From (UTC)</th>
                 <th>Group</th>
                 <th>Alerts</th>
               </tr>
@@ -88,12 +75,11 @@
           </table>
         </section>
       </div>
-      <footer>
-        Demo identity uses the tenant header. Statistics count alerts created in
-        the chosen window; response times use recorded timestamps. Reports
-        refresh every 30 seconds while this page is visible.
-      </footer>
     </main>
+    <footer>
+      Counts alerts created in the chosen window. Refreshes every 30 seconds
+      while this page is visible.
+    </footer>
     <script>
       const $ = (id) => document.getElementById(id),
         params = new URLSearchParams(location.search);
@@ -205,7 +191,7 @@
           $("series").append(row);
         }
         $("timeline-caption").textContent =
-          `${data.bucket} buckets; only buckets containing alerts are shown.`;
+          `One row per ${data.bucket} that had alerts.`;
       }
       async function refresh() {
         if (document.hidden) return;

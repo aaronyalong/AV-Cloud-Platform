@@ -4,34 +4,23 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>System Health · AV Cloud Platform</title>
-    <link rel="stylesheet" href="/assets/report.css" />
+    <link rel="stylesheet" href="/assets/app.css" />
     <script src="/assets/auth.js"></script>
-    <script src="/assets/navigation.js" defer></script>
   </head>
   <body>
-    <header>
-      <b>AV Cloud Platform</b>
-      <nav aria-label="Primary">
-        <a href="/dashboard">Dashboard</a><a href="/">Vehicles</a
-        ><a href="/alerts">Alert Management</a
-        ><a href="/devices">IoT Device Manager</a>
-      </nav>
-    </header>
+    <script src="/assets/shell.js"></script>
     <main>
-      <h1>System health</h1>
-      <p class="muted">
-        Database reachability, tenant inventory, and API measurements for the
-        shared platform.
-      </p>
-      <div class="toolbar">
-        <label
-          >Tenant
-          <select id="tenant">
-            <option value="t-acme">Acme Logistics</option>
-            <option value="t-beta">Beta Mobility</option>
-          </select></label
-        ><button id="refresh">Refresh</button
-        ><span id="updated" role="status">Loading…</span>
+      <div class="page-head">
+        <div>
+          <h1>System Health</h1>
+          <p>
+            Whether the databases answer, what this tenant has stored, how the
+            API is responding, and which outside services are connected.
+          </p>
+        </div>
+        <div class="actions">
+          <button type="button" id="refresh">Refresh</button>
+        </div>
       </div>
       <div id="error" role="alert" hidden></div>
       <div class="grid">
@@ -42,31 +31,31 @@
           </table>
         </section>
         <section>
-          <h2>Fleet inventory</h2>
+          <h2>This tenant</h2>
           <table>
             <tbody id="usage"></tbody>
           </table>
         </section>
         <section>
-          <h2>API measurements</h2>
+          <h2>API responses</h2>
           <table>
             <tbody id="api"></tbody>
           </table>
           <p class="muted"><small id="scope"></small></p>
         </section>
         <section>
-          <h2>Integration status</h2>
+          <h2>Connected services</h2>
           <table>
             <tbody id="integrations"></tbody>
           </table>
         </section>
       </div>
-      <footer>
-        Checks refresh every 10 seconds while visible. API measurements cover
-        this process only and reset when it restarts. A stale fleet heartbeat
-        can mean the simulator or ingest worker is stopped.
-      </footer>
     </main>
+    <footer>
+      Refreshes every 10 seconds while visible. API measurements cover this
+      server process only and start again when it restarts. A stale fleet
+      heartbeat can mean the vehicle agent or the ingest worker has stopped.
+    </footer>
     <script>
       const $ = (id) => document.getElementById(id),
         params = new URLSearchParams(location.search);
@@ -76,14 +65,23 @@
         $("tenant").value = params.get("tenant");
       let epoch = 0,
         controller = null;
+      const LABELS = {
+        postgres: "PostgreSQL",
+        mongo: "MongoDB",
+        carla: "CARLA",
+        audio_inference: "Audio model",
+        messaging: "Messaging",
+        authentication: "Sign-in",
+      };
+      const CHECKS = { ok: "OK", error: "Not answering" };
       function rows(id, data) {
         $(id).replaceChildren();
         for (const [name, value] of data) {
           const row = document.createElement("tr"),
             label = document.createElement("th"),
             cell = document.createElement("td");
-          label.textContent = name;
-          cell.textContent = value ?? "Unavailable";
+          label.textContent = LABELS[name] ?? name.replaceAll("_", " ");
+          cell.textContent = CHECKS[value] ?? value ?? "Unavailable";
           if (value === "ok" || value === "error")
             cell.className = "check " + (value === "ok" ? "ok" : "unavailable");
           row.append(label, cell);
@@ -117,13 +115,13 @@
             ],
           ]);
           rows("api", [
-            ["Tenant request samples", data.api.samples],
+            ["Requests measured", data.api.samples],
             [
-              "p95 response headers",
+              "95th percentile response time",
               data.api.p95_ms == null ? null : `${data.api.p95_ms} ms`,
             ],
             [
-              "5xx rate",
+              "Server error rate",
               data.api.error_rate == null
                 ? null
                 : `${(100 * data.api.error_rate).toFixed(1)}%`,
@@ -135,7 +133,7 @@
             `${data.status === "ok" ? "Healthy" : "Service unavailable"} · ${new Date(data.as_of).toLocaleTimeString()}`;
           $("error").hidden = data.status === "ok";
           $("error").textContent =
-            "One or more databases are unavailable. Check the services on the deployment host.";
+            "A database is not answering. Check the services on the server.";
         } catch (error) {
           if (mine !== epoch || error.name === "AbortError") return;
           $("updated").textContent = "Health data is stale";

@@ -4,46 +4,29 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sign in · AV Cloud Platform</title>
-<!-- Layout follows the sign-in page of the system dashboard design on the
-     vla_dashboard_andres branch. -->
+<link rel="stylesheet" href="/assets/app.css">
 <style>
-  :root {
-    --accent: #2a78d6; --surface: #f4f6f9; --card: #ffffff; --line: #d5dbe2;
-    --ink: #1b2430; --ink2: #52606d; --mute: #8a96a3; --err-bg: #fdecec; --err-ink: #8a1f1f;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --accent: #4f86e8; --surface: #12151b; --card: #1b2029; --line: #2c333f;
-      --ink: #e6e9ee; --ink2: #aab3c0; --mute: #8691a0; --err-bg: #43201d; --err-ink: #ffb4ac;
-    }
-  }
-  * { box-sizing: border-box; }
-  body { margin: 0; font: 14px/1.45 system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: var(--ink); background: var(--surface); }
-  main { max-width: 560px; margin: 72px auto; padding: 0 16px; }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 18px 20px; }
-  h1 { margin: 0 0 12px; font-size: 20px; }
-  p { margin: 0 0 14px; color: var(--ink2); }
-  table { border-collapse: collapse; width: 100%; }
-  th { text-align: left; color: var(--ink2); font-size: 12px; border-bottom: 1px solid var(--line); padding: 6px 4px; }
-  td { padding: 8px 4px; border-bottom: 1px solid var(--line); vertical-align: middle; }
-  tr:last-child td { border-bottom: 0; }
-  .email { display: block; color: var(--mute); font-size: 12px; }
-  button { font: inherit; font-weight: 600; padding: 6px 14px; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: #fff; cursor: pointer; white-space: nowrap; }
-  button:hover { filter: brightness(1.08); }
-  button:disabled { opacity: .6; cursor: progress; }
-  :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-  .err { background: var(--err-bg); color: var(--err-ink); border-radius: 6px; padding: 8px 12px; margin-bottom: 12px; }
+  main { max-width: 600px; padding-top: 9vh; }
+  .brand-line { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; color: var(--brand); font-weight: 700; font-size: 16px; }
+  .brand-line svg { width: 26px; height: 26px; }
+  .card { padding: 20px 22px; }
+  .card h1 { margin-bottom: 4px; }
+  .card > p { color: var(--muted); margin: 0 0 14px; }
+  .email { display: block; color: var(--faint); font-size: 12px; }
+  td:last-child { text-align: right; }
   .foot { margin: 14px 0 0; font-size: 13px; }
-  a { color: var(--accent); }
-  [hidden] { display: none !important; }
 </style>
 </head>
 <body>
 <main>
+  <div class="brand-line">
+    <svg viewBox="0 0 22 22" aria-hidden="true"><rect width="22" height="22" rx="6" fill="#4f93ff"/><path fill="#fff" d="M5 13.2l1.6-4.2c.2-.6.8-1 1.4-1h6c.6 0 1.2.4 1.4 1L17 13.2V16c0 .3-.2.5-.5.5h-1.2c-.3 0-.5-.2-.5-.5v-.7H7.2V16c0 .3-.2.5-.5.5H5.5c-.3 0-.5-.2-.5-.5z"/><circle cx="7.6" cy="13.2" r="1" fill="#4f93ff"/><circle cx="14.4" cy="13.2" r="1" fill="#4f93ff"/></svg>
+    AV Cloud Platform
+  </div>
   <div class="card">
-    <h1>AV Cloud Platform</h1>
-    <p>Local development sign-in. Pick a demo user to see the platform as that role. In AWS this step is Cognito sign-in.</p>
-    <div class="err" id="error" role="alert" hidden></div>
+    <h1>Sign in</h1>
+    <p>Choose a demo user to see the platform as that role. Each role sees only the pages and actions it is allowed.</p>
+    <div class="error" id="error" role="alert" hidden></div>
     <table>
       <thead><tr><th>User</th><th>Role</th><th>Tenant</th><th><span hidden>Sign in</span></th></tr></thead>
       <tbody id="users"><tr><td colspan="4">Loading…</td></tr></tbody>
@@ -55,7 +38,10 @@
 <script>
 const KEY = "av_session";
 const $ = (id) => document.getElementById(id);
-const ROLE_TEXT = (role) => role.replaceAll("_", " ");
+const ROLE_TEXT = (role) => {
+  const text = role.replaceAll("_", " ").replace("ai ", "AI ");
+  return text[0].toUpperCase() + text.slice(1);
+};
 
 function el(tag, props = {}, ...children) {
   const node = Object.assign(document.createElement(tag), props);
@@ -107,7 +93,7 @@ async function load() {
     const { users, required } = await res.json();
     $("skip").hidden = required;
     $("users").replaceChildren(...users.map((user) => {
-      const button = el("button", { type: "button" }, "Sign in");
+      const button = el("button", { type: "button", className: "primary" }, "Sign in");
       button.setAttribute("aria-label", `Sign in as ${user.name}, ${ROLE_TEXT(user.role)}`);
       button.addEventListener("click", () => signIn(user.email, button));
       return el("tr", {},

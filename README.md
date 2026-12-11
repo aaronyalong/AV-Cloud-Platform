@@ -59,11 +59,13 @@ make demo
 
 This starts the databases, applies migrations and indexes, seeds the demo tenants, then runs the API, the simulator, and the ingest worker. Open **http://localhost:8000**. Ctrl-C stops everything; the vehicles send a disconnect and show **Offline**.
 
+Every page has the same header: the tenant picker, a light that shows whether the page's data is current, who is signed in, and one row of tabs. The tabs use short names (**Alerts**, **Devices**, **Models**, **Health**, **Simulator**) for the pages headed Alert Management, IoT Device Manager, Model Deployment, System Health, and Alert Simulator. The pages are laid out to work in half a screen, beside the simulator: below about 1080 px wide, a list and its details stack, and the Dashboard puts its open alerts above the map. The header is `shell.js` and the styles are `app.css`, both in `api/app/static/`.
+
 Things to try:
 
 | Show | How |
 |---|---|
-| Fleet overview | Open **Dashboard**: status tiles, the fleet map, and the live alert feed. Click a vehicle on the map for its details. |
+| Fleet overview | Open **Dashboard**: status tiles, the open alerts, and the fleet map. Click a vehicle on the map for its details, or an alert to open it. |
 | Fleet statistics | Open **Statistics** for alert trends, UTC heatmaps, response times, and a complete tenant-scoped CSV export. |
 | Service health | Open **System Health** for actual database checks, tenant inventory, and recent API measurements. |
 | Alert history | In **Alert Management**, choose **All alerts and history**, select a closed alert, and review its status changes and notes. |

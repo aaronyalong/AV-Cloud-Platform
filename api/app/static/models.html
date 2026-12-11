@@ -4,35 +4,34 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Model Deployment · AV Cloud Platform</title>
-    <link rel="stylesheet" href="/assets/report.css" />
+    <link rel="stylesheet" href="/assets/app.css" />
     <style>
-      .badge {
-        display: inline-block;
-        font-size: 12px;
-        font-weight: 650;
-        padding: 2px 9px;
-        border-radius: 20px;
-        border: 1px solid var(--line);
-        color: var(--muted);
-        margin-left: 8px;
-        vertical-align: middle;
-      }
-      .badge.live {
-        background: #14803d1f;
-        border-color: #14803d66;
-        color: #14803d;
-      }
-      .badge.alert {
-        background: #bd34341a;
-        border-color: #bd343466;
-        color: #bd3434;
-      }
       .version {
-        font-size: 18px;
+        font-size: 16px;
         font-weight: 650;
+      }
+      .version + .badge {
+        margin-left: 8px;
       }
       td small {
         display: block;
+      }
+      .versions-table th {
+        white-space: normal;
+      }
+      .versions-table td:first-child {
+        min-width: 180px;
+      }
+      .versions-table td:last-child {
+        text-align: right;
+        white-space: nowrap;
+      }
+      /* In a half-width window the Deploy button stays in view. */
+      @media (max-width: 1080px) {
+        .versions-table :is(th, td):nth-child(3),
+        .versions-table :is(th, td):nth-child(5) {
+          display: none;
+        }
       }
       .note-row {
         display: flex;
@@ -41,23 +40,12 @@
         flex-wrap: wrap;
         margin-bottom: 12px;
       }
-      .note-row input {
-        font: inherit;
-        padding: 8px 10px;
-        border: 1px solid var(--line);
-        border-radius: 6px;
-        background: var(--panel);
-        color: var(--ink);
-        width: 420px;
-        max-width: 100%;
-      }
       .note-row label {
         flex-wrap: wrap;
       }
-      button.primary {
-        background: var(--accent);
-        border-color: var(--accent);
-        color: white;
+      .note-row input {
+        width: 420px;
+        max-width: 100%;
       }
       #player-row {
         display: flex;
@@ -70,51 +58,25 @@
         height: 36px;
         width: min(420px, 100%);
       }
-      #message {
-        border-left: 4px solid #14803d;
-        background: #14803d14;
-        padding: 12px 14px;
-        margin: 16px 0;
-      }
-      @media (prefers-color-scheme: dark) {
-        .badge.live {
-          color: #6fd698;
-        }
-        .badge.alert {
-          color: #ff8f8f;
-        }
-      }
     </style>
     <script src="/assets/auth.js"></script>
-    <script src="/assets/navigation.js" defer></script>
   </head>
   <body>
-    <header>
-      <b>AV Cloud Platform</b>
-      <nav aria-label="Primary">
-        <a href="/dashboard">Dashboard</a><a href="/">Vehicles</a
-        ><a href="/alerts">Alert Management</a
-        ><a href="/devices">IoT Device Manager</a>
-      </nav>
-    </header>
+    <script src="/assets/shell.js"></script>
     <main>
-      <h1>Model deployment</h1>
-      <p class="muted">
-        The audio model that turns the sound clips vehicles upload into alerts:
-        its trained versions, how each was measured, and which one is in use.
-        A deployment serves every tenant and takes effect within a second.
-      </p>
-      <div class="toolbar">
-        <label
-          >Tenant
-          <select id="tenant">
-            <option value="t-acme">Acme Logistics</option>
-            <option value="t-beta">Beta Mobility</option>
-          </select></label
-        ><span id="updated" role="status">Loading…</span>
+      <div class="page-head">
+        <div>
+          <h1>Model Deployment</h1>
+          <p>
+            The audio model that turns the sound clips vehicles upload into
+            alerts: its trained versions, how each was measured, and which one
+            is in use. A deployment serves every tenant and takes effect within
+            a second.
+          </p>
+        </div>
       </div>
       <div id="error" role="alert" hidden></div>
-      <div id="message" role="status" hidden></div>
+      <div id="message" class="ok" role="status" hidden></div>
 
       <div class="cards">
         <div class="card">
@@ -149,7 +111,7 @@
             <span class="muted" id="deploy-hint"></span>
           </div>
           <div class="scroll">
-            <table>
+            <table class="versions-table">
               <thead>
                 <tr>
                   <th>Version</th>
@@ -207,6 +169,7 @@
             <table>
               <thead>
                 <tr>
+                  <th>Clip</th>
                   <th>Time</th>
                   <th>Vehicle</th>
                   <th>Scenario</th>
@@ -214,13 +177,12 @@
                   <th>Confidence</th>
                   <th>Model</th>
                   <th>Outcome</th>
-                  <th>Clip</th>
                 </tr>
               </thead>
               <tbody id="recent"></tbody>
             </table>
           </div>
-          <h2 style="margin-top: 22px">Totals by version, last 24 h</h2>
+          <h3>Totals by version, last 24 h</h3>
           <div class="scroll">
             <table>
               <thead>
@@ -236,13 +198,13 @@
           </div>
         </section>
       </div>
-      <footer>
-        Refreshes every 2 seconds while visible. The model and its versions are
-        shared by every tenant; the detections are this tenant's own. A hazard
-        sound below the confidence cutoff, or one whose alert is already open
-        for the vehicle, raises no new alert.
-      </footer>
     </main>
+    <footer>
+      Refreshes every 2 seconds while visible. The model and its versions are
+      shared by every tenant; the detections are this tenant's own. A hazard
+      sound below the confidence cutoff, or one whose alert is already open for
+      the vehicle, raises no new alert.
+    </footer>
     <script>
       const $ = (id) => document.getElementById(id),
         params = new URLSearchParams(location.search);
@@ -419,7 +381,7 @@
           ...(data.recent.length
             ? data.recent.map((d) => {
                 const outcome = el("td");
-                if (d.alert_raised) outcome.append(el("span", { className: "badge alert", style: "margin-left:0" }, "Alert raised"));
+                if (d.alert_raised) outcome.append(el("span", { className: "badge alert" }, "Alert raised"));
                 else outcome.append(d.error ? "Could not analyse" : "No alert");
                 const clip = el("td");
                 if (d.audio) {
@@ -430,6 +392,7 @@
                 return el(
                   "tr",
                   {},
+                  clip,
                   el("td", {}, new Date(d.ts).toLocaleTimeString()),
                   el("td", {}, d.vehicle_id),
                   el("td", {}, d.scenario ?? "–"),
@@ -437,7 +400,6 @@
                   el("td", {}, d.confidence == null ? "–" : `${Math.round(100 * d.confidence)}%`),
                   el("td", {}, d.model_version ?? "–"),
                   outcome,
-                  clip,
                 );
               })
             : [emptyRow(8, "No clips analysed for this tenant in the last 24 hours.")]),

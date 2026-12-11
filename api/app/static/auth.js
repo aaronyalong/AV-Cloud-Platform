@@ -72,28 +72,38 @@
     return response;
   };
 
-  // Runs after navigation.js has added its links.
+  // The header comes from shell.js, which runs before this event.
   document.addEventListener("DOMContentLoaded", () => {
-    const nav = document.querySelector('nav[aria-label="Primary"]') || document.querySelector("header");
-    if (!nav) return;
+    const slot = document.getElementById("user-slot");
+    if (!slot) return;
     const link = document.createElement("a");
     link.href = "/login";
     if (!user) {
       link.textContent = "Sign in";
-      nav.append(link);
+      slot.append(link);
       return;
     }
-    link.textContent = `${user.name} · ${user.role_label} · Sign out`;
+    const who = document.createElement("span");
+    who.className = "who";
+    const roleLabel = document.createElement("small");
+    roleLabel.textContent = user.role_label;
+    who.append(user.name, roleLabel);
+    link.textContent = "Sign out";
     link.addEventListener("click", (event) => {
       event.preventDefault();
       signOut();
     });
+    slot.append(who, link);
 
-    for (const a of nav.querySelectorAll("a[href]")) {
+    for (const a of document.querySelectorAll('nav[aria-label="Primary"] a[href]')) {
       const path = new URL(a.href, location.href).pathname;
       if (PAGES.includes(path) && !user.pages.includes(path)) a.remove();
     }
-    nav.append(link);
+
+    // Hide the controls this role may not use. The API refuses them anyway.
+    for (const control of document.querySelectorAll("[data-needs]")) {
+      if (!user.permissions.includes(control.dataset.needs)) control.hidden = true;
+    }
 
     const tenant = document.getElementById("tenant");
     if (tenant && !user.permissions.includes("tenants:switch")) {

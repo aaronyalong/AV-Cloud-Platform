@@ -258,8 +258,8 @@ def test_report_pages_and_assets_are_served_from_the_team_api(client):
     ]:
         response = client.get(path)
         assert response.status_code == 200
-        assert "/assets/navigation.js" in response.text
-    for path in ["/assets/navigation.js", "/assets/report.css"]:
+        assert "/assets/shell.js" in response.text
+    for path in ["/assets/shell.js", "/assets/app.css"]:
         assert client.get(path).status_code == 200
 
 
