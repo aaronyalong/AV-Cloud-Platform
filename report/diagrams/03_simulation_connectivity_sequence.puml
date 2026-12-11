@@ -1,0 +1,33 @@
+@startuml Simulation_Connectivity_Sequence_Diagram
+title Simulator Connectivity, Telemetry, and Command Loop Sequence
+skinparam shadowing false
+
+actor "SimVehicle\n(8 Demo/Traffic Cars)" as Sim
+participant "MessageQueue\n(InProcess / SQS)" as Q
+participant "IngestWorker\n(MessageIngestor)" as Ingest
+database "PostgreSQL 16" as PG
+database "MongoDB 7" as Mongo
+participant "CommandDownlink\n(1s Poll)" as Downlink
+
+loop Every 0.5 s (2 Hz)
+  Sim -> Sim : step(dt): sinusoidal speed,\nposition (x,y), throttle, brake, steer
+  Sim -> Q : publish(Envelope channel="telemetry", msg_id=uuid)
+  Q -> Ingest : receive()
+  Ingest -> Mongo : add_telemetry_sample()\n(upsert 1-min bucket if msg_id unseen)
+end
+
+loop Every 10.0 s
+  Sim -> Q : publish(Envelope channel="heartbeat")
+  Q -> Ingest : receive()
+  Ingest -> PG : UPDATE iot_device SET last_heartbeat_at = GREATEST(...)
+end
+
+opt Operator issues PULL_OVER or SLOW_DOWN
+  Downlink -> PG : Expire SENT > 60s;\nSELECT SENT commands (last 2 min)
+  Downlink -> Sim : deliver_command(command_id, command)
+  Sim -> Sim : obey(command): clamp speed\n(0 or 15 km/h) for 25 s
+  Sim -> Q : publish(Envelope channel="cmd-ack", status="ACKED")
+  Q -> Ingest : receive()
+  Ingest -> PG : UPDATE vehicle_command SET status='ACKED' WHERE status='SENT'
+end
+@enduml

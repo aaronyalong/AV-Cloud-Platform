@@ -1,0 +1,42 @@
+@startuml Edge_Station_CARLA_Bridge_Sequence
+title Edge Station and CARLA Bridge Integration Sequence
+skinparam shadowing false
+
+participant "CARLA Server /\nEdge Sensors" as CARLA
+participant "VehicleClient\n(workers.agent / Bridge)" as Bridge
+participant "FastAPI Cloud API\n(EC2 :8000)" as API
+participant "AudioDetector &\nOperator UI" as Cloud
+
+Bridge -> API : POST /api/v1/auth/login\n{"email": "edge-agent@example.com"}
+API --> Bridge : 200 OK (Bearer Token, TTL 8h, role=edge_agent)
+
+loop Every 10 s (Heartbeat)
+  Bridge -> API : POST /internal/v1/ingest\n{channel: "heartbeat", vehicle_id: "carla-01"}
+  API --> Bridge : 202 {"outcome": "heartbeat"}
+end
+
+loop Every 0.5 s (2 Hz Telemetry)
+  CARLA -> Bridge : Actor transform, velocity, throttle, brake, steer
+  Bridge -> API : POST /internal/v1/ingest\n{channel: "telemetry", data: {speed_kmh, x, y, ...}}
+  API --> Bridge : 202 {"outcome": "telemetry"}
+end
+
+group Scenario Trigger (e.g., emergency-vehicle / collision)
+  CARLA -> Bridge : Scenario event or 5s WAV microphone clip
+  opt Audio Evidence Available
+    Bridge -> API : PUT /api/v1/media/upload?key=t-acme/run/carla-01/audio/clip.wav
+    API --> Bridge : 201 Created
+  end
+  Bridge -> API : POST /internal/v1/ingest\n{channel: "event", data: {type, scenario, evidence}}
+  API --> Bridge : 202 {"outcome": "event"}
+  API -> Cloud : Classify clip / Raise alert / Display on UI
+end
+
+loop Every 1.0 s (Command Poll & Actuation)
+  Bridge -> API : GET /internal/v1/vehicles/carla-01/commands?status=SENT
+  API --> Bridge : 200 {"commands": [{command_id, command: "PULL_OVER"}]}
+  Bridge -> CARLA : Apply target speed limit (0 or 15 km/h)
+  Bridge -> API : POST /internal/v1/vehicles/carla-01/commands/{id}/ack\n{"status": "ACKED"}
+  API --> Bridge : 200 {"status": "ACKED"}
+end
+@enduml

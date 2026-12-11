@@ -1,0 +1,63 @@
+@startuml System_Infrastructure_Component_Diagram
+title AV Cloud Platform - Cloud-Based System Infrastructure and Components
+skinparam componentStyle rectangle
+skinparam shadowing false
+
+package "Edge & Simulation Layer" {
+  [CARLA / Edge Bridge\n(carla-01)] as CARLA
+  [Stand-In Agent\n(workers.agent)] as Agent
+  [Python Fleet Simulator\n(workers.simulator, 8 vehicles)] as Sim
+  [Sensor Agent\n(workers.devices)] as SensorAgent
+}
+
+package "AWS / Local Transport & Storage" {
+  queue "Message Queue\n(InProcessQueue / Amazon SQS)" as Queue
+  folder "Media Store\n(LocalMediaStore / Amazon S3)" as Media
+  cloud "Notification Service\n(LogNotifier / Amazon SNS)" as SNS
+}
+
+package "API & Worker Plane (EC2 / ECS Fargate)" {
+  [FastAPI Application\n(app.main, RBAC, REST + Static UI)] as API
+  [Ingest Worker\n(workers.ingest / MessageIngestor)] as Ingest
+  [Audio Detector Worker\n(workers.detection / AudioModel)] as Detector
+  [Command Downlink Worker\n(workers.downlink)] as Downlink
+  [Alert Notifier Worker\n(workers.notify)] as Notifier
+}
+
+database "PostgreSQL 16 (RDS)\n[RLS Enforced: av_app]" as PG {
+  [tenant, vehicle, iot_device]
+  [vehicle_command]
+  [managed_sensor, sensor_command]
+}
+
+database "MongoDB 7 (DocumentDB)\n[TenantDocuments Barrier]" as Mongo {
+  [telemetry (1-min buckets, 90d TTL)]
+  [events (365d TTL)]
+  [alerts, alert_rules]
+  [model_versions, model_deployments]
+}
+
+package "Presentation Layer (Browser)" {
+  [8 Static Web Pages\n(shell.js, auth.js, 2s poll)] as UI
+}
+
+CARLA --> API : HTTPS /internal/v1/ingest\n& PUT /api/v1/media/upload
+Agent --> API : HTTPS /internal/v1/ingest\n& GET .../commands
+Sim --> Queue : Enqueue Envelope (sv.v1)
+Sim --> Media : Upload WAV audio clips
+Queue --> Ingest : Receive (batch <= 10)
+API --> Ingest : Shared MessageIngestor
+Ingest --> PG : tenant_transaction()\nHeartbeats & Command Acks
+Ingest --> Mongo : TenantDocuments\nTelemetry, Events, Alerts
+Detector --> Mongo : Poll audio_clip events\n& record detection + alert
+Detector --> Media : Read WAV clip bytes
+Notifier --> Mongo : Poll unnotified high alerts
+Notifier --> SNS : Publish alert notification
+Downlink --> PG : Poll SENT vehicle_command
+Downlink --> Sim : Deliver PULL_OVER / SLOW_DOWN
+SensorAgent --> PG : Update reported_config\n& execute sensor_command
+API --> PG : tenant_transaction()
+API --> Mongo : TenantDocuments & ModelRegistry
+API --> Media : Generate 5-min signed URLs
+UI --> API : REST JSON / CSV (every 2s)
+@enduml

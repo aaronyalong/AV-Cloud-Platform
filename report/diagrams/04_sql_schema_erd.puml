@@ -1,0 +1,89 @@
+@startuml PostgreSQL_Relational_Schema_ERD
+title PostgreSQL 16 Relational Schema (RLS-Enforced Multi-Tenancy)
+skinparam linetype ortho
+skinparam shadowing false
+
+entity "tenant" as tenant {
+  * tenant_id : text <<PK>>
+  --
+  * name : text
+  * status : text <<CHECK ACTIVE|SUSPENDED>>
+}
+
+entity "vehicle" as vehicle {
+  * tenant_id : text <<PK, FK>>
+  * vehicle_id : text <<PK>>
+  --
+  * name : text
+  owner_user_id : text
+  last_seen_at : timestamptz
+}
+
+entity "iot_device" as iot_device {
+  * device_id : text <<PK>>
+  --
+  * tenant_id : text <<FK, UQ1>>
+  * vehicle_id : text <<FK, UQ1>>
+  * thing_name : text <<UQ2>>
+  last_heartbeat_at : timestamptz
+  last_disconnect_at : timestamptz
+}
+
+entity "vehicle_command" as vehicle_command {
+  * command_id : uuid <<PK>>
+  --
+  * tenant_id : text <<FK>>
+  * vehicle_id : text <<FK>>
+  alert_id : text
+  * command : text <<SLOW_DOWN|PULL_OVER>>
+  * status : text <<SENT|ACKED|REJECTED|EXPIRED>>
+  * sent_at : timestamptz
+  acked_at : timestamptz
+}
+
+entity "managed_sensor" as managed_sensor {
+  * tenant_id : text <<PK, FK>>
+  * device_id : text <<PK>>
+  --
+  * vehicle_id : text <<FK, UQ1>>
+  * device_type : text <<microphone|camera|lidar|gnss>>
+  * model : text
+  * desired_config : jsonb
+  * reported_config : jsonb
+  * config_version : integer
+  * reported_version : integer
+  last_heartbeat_at : timestamptz
+  * health : text <<OK|FAULT>>
+  * network_info : jsonb
+  * firmware_version : text
+  * created_at : timestamptz
+}
+
+entity "sensor_command" as sensor_command {
+  * command_id : uuid <<PK>>
+  --
+  * tenant_id : text <<FK>>
+  * vehicle_id : text <<FK>>
+  * device_id : text <<FK>>
+  * command : text <<reboot|microphone_test|diagnostics|firmware_update>>
+  * parameters : jsonb
+  * status : text <<SENT|RUNNING|COMPLETED|REJECTED|EXPIRED>>
+  result : jsonb
+  * sent_at : timestamptz
+  started_at : timestamptz
+  completed_at : timestamptz
+  * expires_at : timestamptz
+}
+
+tenant ||--o{ vehicle : "tenant_id"
+vehicle ||--o| iot_device : "(tenant_id, vehicle_id)"
+vehicle ||--o{ vehicle_command : "(tenant_id, vehicle_id)"
+vehicle ||--o{ managed_sensor : "(tenant_id, vehicle_id)"
+managed_sensor ||--o{ sensor_command : "(tenant_id, vehicle_id, device_id)"
+
+note bottom of tenant
+  FORCE ROW LEVEL SECURITY enabled on all 6 tables.
+  Policy: tenant_id = current_setting('app.tenant_id', true).
+  Composite FKs prevent cross-tenant references.
+end note
+@enduml

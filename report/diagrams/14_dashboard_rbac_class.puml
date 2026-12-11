@@ -1,0 +1,53 @@
+@startuml System_Dashboard_RBAC_Class_Diagram
+title System Dashboard, Analytics, and RBAC Security - UML Class Diagram
+skinparam shadowing false
+
+class User {
+  + email : str
+  + name : str
+  + role : str
+  + tenant_id : str
+}
+
+class AuthPolicy <<api.app.auth>> {
+  + DEMO_USERS : tuple<User>
+  + PERMISSIONS : dict<str, frozenset<str>>
+  + PAGES : dict<str, str>
+  + RULES : tuple<(methods, regex, permission)>
+  + issue_token(key : bytes, user : User) : str
+  + read_token(key : bytes, token : str) : User?
+  + enforce_permissions(request, user) : void
+  + current_tenant(request, user, x_tenant_id) : str
+}
+
+class VehicleScope <<avdata.scope>> {
+  - _scope : ContextVar<frozenset<str>?>
+  + set_vehicle_scope(vehicle_ids) : void
+  + vehicle_scope() : frozenset<str>?
+  + in_scope(vehicle_id : str) : bool
+}
+
+class ApiMetrics {
+  + samples : deque(maxlen=1000)
+  + record(tenant : str, ms : float, status : int) : void
+  + snapshot(tenant : str) : dict
+}
+
+class DashboardAggregator <<routes.dashboard>> {
+  + summary(tenant_id) : dict
+  + fleet_map(tenant_id) : dict
+  + build_tiles(as_of, vehicles, open, closed) : list<dict>
+  + worst_open_severity(open_alerts) : dict
+}
+
+class StatisticsAggregator <<avdata.statistics>> {
+  + alert_statistics(docs, start, end, bucket, group_by) : dict
+  + export_alerts(docs, start, end) : AsyncIterator<dict>
+}
+
+AuthPolicy "1" *-- "*" User
+AuthPolicy --> VehicleScope : restricts vehicle_owner\nto owned vehicle_ids
+DashboardAggregator --> VehicleScope : respects tenant & vehicle scope
+StatisticsAggregator --> VehicleScope : tenant-scoped Mongo aggregations
+ApiMetrics ..> DashboardAggregator : records per-tenant p95 latency
+@enduml

@@ -1,0 +1,87 @@
+@startuml Platform_Use_Case_Diagram
+title AV Cloud Platform - Multi-Tenant Role-Based Use Case Diagram
+left to right direction
+skinparam shadowing false
+
+actor "Platform Admin" as PA
+actor "Tenant Admin" as TA
+actor "Fleet Operator" as FO
+actor "Support Staff" as SS
+actor "AI Engineer" as AIE
+actor "Vehicle Owner" as VO
+actor "Edge / CARLA Agent" as EA
+
+rectangle "AV Cloud Platform" {
+  package "System Dashboard & Analytics" {
+    usecase "View Fleet Map & Status Tiles" as UC1
+    usecase "Switch Active Tenant" as UC2
+    usecase "View Alert Statistics" as UC3
+    usecase "Export Tenant Alerts CSV" as UC4
+    usecase "Monitor System Health" as UC5
+  }
+
+  package "Data & IoT Data Management" {
+    usecase "Ingest Telemetry, Heartbeats & Events" as UC6
+    usecase "Upload Audio / Frame Evidence" as UC7
+    usecase "Poll & Acknowledge Vehicle Commands" as UC8
+    usecase "Inspect Vehicle Telemetry & Events" as UC9
+  }
+
+  package "IoT Device Manager" {
+    usecase "Register & Configure Sensors" as UC10
+    usecase "Run Sensor Diagnostics & Firmware Update" as UC11
+  }
+
+  package "Alert Tracking & Audio AI" {
+    usecase "Acknowledge / Resolve / Mark False Alarm" as UC12
+    usecase "Dispatch PULL_OVER / SLOW_DOWN" as UC13
+    usecase "Configure Alert Rules & Trigger Test Alert" as UC14
+    usecase "Deploy & Roll Back Audio AI Models" as UC15
+  }
+}
+
+PA --> UC1
+PA --> UC2
+PA --> UC3
+PA --> UC4
+PA --> UC5
+PA --> UC15
+
+TA --> UC1
+TA --> UC3
+TA --> UC4
+TA --> UC5
+TA --> UC9
+TA --> UC10
+TA --> UC11
+TA --> UC12
+TA --> UC13
+TA --> UC14
+
+FO --> UC1
+FO --> UC3
+FO --> UC4
+FO --> UC9
+FO --> UC10
+FO --> UC11
+FO --> UC12
+FO --> UC13
+FO --> UC14
+
+SS --> UC1
+SS --> UC3
+SS --> UC12
+
+AIE --> UC1
+AIE --> UC3
+AIE --> UC4
+AIE --> UC14
+AIE --> UC15
+
+VO --> UC1 : (Own vehicle only)
+VO --> UC9 : (Own vehicle only)
+
+EA --> UC6
+EA --> UC7
+EA --> UC8
+@enduml

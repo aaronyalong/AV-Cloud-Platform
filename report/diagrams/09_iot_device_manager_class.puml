@@ -1,0 +1,59 @@
+@startuml IoT_Device_Manager_Class_Diagram
+title IoT Device Manager Component - UML Class Diagram
+skinparam shadowing false
+
+class SensorConfiguration {
+  + sample_rate_hz : Literal[8000,16000,22050,44100,48000]?
+  + gain_db : float? [-24..36]
+  + noise_suppression : bool?
+  + beamforming : bool?
+  + camera_resolution : Literal["640x480","1280x720","1920x1080","3840x2160"]?
+  + network_preference : Literal["auto","wifi","cellular"]?
+  + for_device(device_type : str) : dict
+}
+
+class DevicePolicy <<module avdata.devices>> {
+  + default_configuration(device_type : str) : dict
+  + sensor_status(now, last_seen, gateway, health, syncing, maintenance, signal) : str
+  + network_policy(info : dict, preference : str) : dict
+  + audio_policy(config : dict, emergency : bool, clipping_s : float) : dict
+}
+
+class SensorAgent {
+  - engine : AsyncEngine
+  - simulator : Simulator
+  - tenant_ids : list<str>
+  + poll_once() : void
+  + report_vehicle(conn, vehicle) : void
+}
+
+class ManagedSensorRow <<PostgreSQL managed_sensor>> {
+  + tenant_id : str
+  + vehicle_id : str
+  + device_id : str
+  + device_type : str
+  + desired_config : jsonb
+  + reported_config : jsonb
+  + config_version : int
+  + reported_version : int
+  + health : str
+  + network_info : jsonb
+  + firmware_version : str
+}
+
+class SensorCommandRow <<PostgreSQL sensor_command>> {
+  + command_id : UUID
+  + device_id : str
+  + command : str
+  + parameters : jsonb
+  + status : str
+  + result : jsonb
+  + expires_at : timestamptz
+}
+
+SensorConfiguration ..> ManagedSensorRow : validates desired_config
+SensorAgent --> DevicePolicy : computes network & audio policies
+SensorAgent --> ManagedSensorRow : syncs reported_config & version
+SensorAgent --> SensorCommandRow : executes & completes commands
+ManagedSensorRow "1" --o "0..*" SensorCommandRow
+@enduml

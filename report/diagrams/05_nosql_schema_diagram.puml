@@ -1,0 +1,92 @@
+@startuml MongoDB_NoSQL_Document_Schema
+title MongoDB 7 (DocumentDB-Compatible) NoSQL Collections and Indexes
+skinparam shadowing false
+
+class "telemetry (Bucketed Time-Series)" as telemetry {
+  + _id : ObjectId
+  + tenant_id : string
+  + run_id : string
+  + vehicle_id : string
+  + bucket_start : datetime (minute)
+  + samples : Array<{ts, speed_kmh, x, y, heading_deg, throttle, brake, steer}>
+  + msg_ids : Array<string>
+  + expires_at : datetime (90d TTL)
+  --
+  <<UQ Index>> bucket_key(tenant_id, run_id, vehicle_id, bucket_start)
+  <<Index>> tenant_vehicle_time(tenant_id, vehicle_id, bucket_start)
+  <<TTL Index>> ttl(expires_at, expireAfterSeconds=0)
+}
+
+class "events (Idempotent Event Log)" as events {
+  + _id : string ("tenant_id:msg_id")
+  + tenant_id : string
+  + vehicle_id : string
+  + run_id : string
+  + ts : datetime
+  + type : string
+  + data : object (type, severity, scenario, evidence, speed_kmh)
+  + detection : object? (model, model_version, label, confidence, analysed_at)
+  + expires_at : datetime (365d TTL)
+  --
+  <<Index>> tenant_vehicle_time(tenant_id, vehicle_id, ts)
+  <<Index>> tenant_run_time(tenant_id, run_id, ts)
+  <<TTL Index>> ttl(expires_at, expireAfterSeconds=0)
+}
+
+class "alerts (Lifecycle + Audit History)" as alerts {
+  + _id : string ("tenant_id:alert_id")
+  + alert_id : string
+  + tenant_id : string
+  + vehicle_id : string
+  + category : string
+  + alert_type : string
+  + severity : string (low|medium|high)
+  + status : string (ACTIVE|ACKNOWLEDGED|RESOLVED|FALSE_ALARM)
+  + description : string?
+  + source : string
+  + evidence : object? ({audio, frame, clip})
+  + confidence : float?
+  + model_version : string?
+  + run_id : string?
+  + scenario : string?
+  + version : int (optimistic lock)
+  + history : Array<{at, from_status, status, source, note, assignee}>
+  + created_at, ack_at, resolved_at, first_delivered_at, notified_at : datetime?
+  --
+  <<Index>> tenant_status_vehicle(tenant_id, status, vehicle_id)
+  <<Index>> tenant_vehicle_created(tenant_id, vehicle_id, created_at)
+  <<Index>> tenant_created(tenant_id, created_at)
+}
+
+class "alert_rules (Tenant Preferences)" as alert_rules {
+  + _id : string (tenant_id)
+  + tenant_id : string
+  + enabled_types : Map<string, bool>
+  + min_confidence : Map<string, float>
+  + updated_at : datetime
+}
+
+class "model_versions (Platform Registry)" as model_versions {
+  + _id : string ("model:version")
+  + model : string
+  + version : string
+  + description : string
+  + classes : Array<string>
+  + hazards : Array<{sound, alert_type, severity}>
+  + metrics : object (accuracy, precision, recall)
+  + registered_at : datetime
+}
+
+class "model_deployments (Append-Only Audit)" as model_deployments {
+  + _id : ObjectId
+  + model : string
+  + version : string
+  + previous_version : string?
+  + deployed_at : datetime
+  + deployed_by : string
+  + note : string?
+}
+
+events "1" ..> "0..1" alerts : "msg_id == alert_id"
+model_versions "1" ..> "0..*" model_deployments : "model, version"
+@enduml

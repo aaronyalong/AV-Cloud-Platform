@@ -1,0 +1,76 @@
+@startuml Alert_Tracking_Audio_AI_Class_Diagram
+title Alert Tracking, Audio AI, and Model Registry - UML Class Diagram
+skinparam shadowing false
+
+class AudioModel {
+  + version : str
+  + classes : tuple<str>
+  + mean : ndarray
+  + scale : ndarray
+  + weights : ndarray
+  + bias : ndarray
+  + metrics : dict
+  + probabilities(features : ndarray) : ndarray
+  + classify(wav_bytes : bytes) : (str, float)
+}
+
+class ModelRegistry {
+  - _db : AsyncDatabase
+  + register(model, version, description, classes, hazards, metrics) : void
+  + models() : list<str>
+  + versions(model : str) : list<dict>
+  + deployed(model : str) : dict?
+  + deployments(model : str, limit : int) : list<dict>
+  + deploy(model, version, deployed_by, note?) : dict
+}
+
+class AudioDetector {
+  + mongo_db : AsyncDatabase
+  + media_store : MediaStore
+  + tenant_ids : list<str>
+  + model : AudioModel
+  + registry : ModelRegistry
+  + stats : Counter<str>
+  + publish_models() : void
+  + use_deployed_model() : void
+  + poll_once() : int
+  - _classify(tenant_id, event) : dict
+  - _raise_alert(docs, event, detection) : void
+}
+
+class AlertNotifier {
+  + mongo_db : AsyncDatabase
+  + tenant_ids : list<str>
+  + notifier : Notifier
+  + since : datetime
+  + sent : int
+  + poll_once() : int
+}
+
+interface Notifier <<Protocol>> {
+  + send(subject : str, body : str) : void
+}
+
+class LogNotifier {
+  + send(subject, body) : void
+}
+
+class SnsNotifier {
+  + topic_arn : str
+  + send(subject, body) : void
+}
+
+class AlertCatalog <<avdata.alerts>> {
+  + ALERT_CATALOG : tuple<dict>
+  + STRICT_TRANSITIONS : dict
+  + normalize_alert_status(status) : str
+  + validate_status_transition(cur, next) : void
+}
+
+AudioDetector --> AudioModel : classifies 120 mel features
+AudioDetector --> ModelRegistry : checks deployed version every 1s
+AudioDetector --> AlertCatalog : maps sound class to alert_type
+AlertNotifier --> Notifier : dispatches high-severity alerts
+LogNotifier ..|> Notifier
+SnsNotifier ..|> Notifier
+@enduml

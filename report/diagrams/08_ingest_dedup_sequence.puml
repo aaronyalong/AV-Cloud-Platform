@@ -1,0 +1,44 @@
+@startuml Message_Ingestion_Deduplication_Sequence
+title Data Management - Idempotent Message Ingestion and Tenant Isolation Sequence
+skinparam shadowing false
+
+participant "Vehicle / SQS / HTTP\n(/internal/v1/ingest)" as Src
+participant "MessageIngestor" as Ing
+database "PostgreSQL 16\n(RLS: av_app)" as PG
+database "MongoDB 7\n(TenantDocuments)" as Mongo
+
+Src -> Ing : handle(message)
+Ing -> Ing : Envelope.model_validate(message)
+alt Invalid envelope
+  Ing --> Src : "rejected" (HTTP 422)
+end
+
+Ing -> PG : tenant_transaction(tenant_id)\nSELECT 1 FROM iot_device WHERE vehicle_id = :v
+alt Unregistered vehicle
+  Ing --> Src : "rejected" (HTTP 422)
+end
+
+alt channel == "telemetry"
+  Ing -> Mongo : add_telemetry_sample(envelope)
+  Mongo -> Mongo : update_one({bucket_key, msg_ids: {$ne: msg_id}},\n{$push: {samples, msg_ids}}, upsert=True)
+  alt DuplicateKeyError & msg_id already in bucket
+    Mongo --> Ing : False ("duplicate")
+  else Inserted / pushed
+    Mongo --> Ing : True ("telemetry")
+  end
+else channel == "heartbeat"
+  Ing -> PG : tenant_transaction(tenant_id)\nUPDATE iot_device SET last_heartbeat_at = GREATEST(...)
+  Ing --> Src : "heartbeat"
+else channel == "event"
+  Ing -> Mongo : add_event(_id = "tenant_id:msg_id")
+  alt DuplicateKeyError
+    Mongo --> Ing : False ("duplicate")
+  else Stored
+    Ing -> Mongo : Check alert_rules & open alerts per type
+    opt Hazard event & enabled & no open alert of same type
+      Ing -> Mongo : create_alert(alert_id = msg_id)
+    end
+    Ing --> Src : "event"
+  end
+end
+@enduml

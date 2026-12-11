@@ -1,0 +1,54 @@
+@startuml Cloud_Scalability_Load_Balance_Architecture
+title Cloud Scalability and Load Balancing Architecture (AWS CDK Target vs. Single-EC2 Runtime)
+skinparam shadowing false
+
+package "Edge & Clients" {
+  [Fleet Operators &\nVehicle Owners] as Users
+  [CARLA / Edge Fleet\n(N Vehicles)] as Fleet
+}
+
+package "AWS Edge & Ingress Tier" {
+  [Amazon CloudFront CDN\n(HTTPS, SPA Routing)] as CF
+  [Application Load Balancer\n(Health Check: /healthz every 15s,\nDeregistration: 30s)] as ALB
+}
+
+package "Auto-Scaling Compute Tier (2 Availability Zones)" {
+  package "ECS Fargate API Service (desiredCount >= 2, ARM64)" {
+    [FastAPI Task 1\n(Stateless API)] as API1
+    [FastAPI Task 2\n(Stateless API)] as API2
+    [FastAPI Task N\n(Auto-Scaled)] as APIN
+  }
+  package "Decoupled Async Ingestion & Workers" {
+    queue "Amazon SQS\n(Batch <= 10, At-Least-Once)" as SQS
+    [Worker Tasks\n(Ingest / AudioDetector / Notifier)] as Workers
+  }
+}
+
+package "Managed Data & Storage Tier (Private Isolated Subnets)" {
+  database "Amazon RDS\nPostgreSQL 16 (RLS)" as RDS
+  database "Amazon DocumentDB\nMongoDB 5.0-compatible" as DocDB
+  folder "Amazon S3\n(Media & SPA Static Assets)" as S3
+  cloud "Amazon SNS\n(High-Severity Alerts)" as SNS
+  [Amazon Cognito\n(User Pool & RBAC Groups)] as Cognito
+}
+
+Users --> CF : HTTPS
+CF --> S3 : Static SPA (OAC)
+CF --> ALB : /api/* (No Caching)
+Fleet --> ALB : HTTPS /internal/v1/ingest\n& /api/v1/media/upload
+ALB --> API1 : Round-Robin / Least Outstanding
+ALB --> API2
+ALB --> APIN
+API1 --> Cognito : JWT Verification
+API1 --> RDS : Pooled tenant_transaction()
+API1 --> DocDB : TenantDocuments
+API2 --> RDS
+API2 --> DocDB
+API1 --> S3 : 5-min Presigned URLs
+Fleet ..> SQS : Direct / IoT Rule Fan-In
+SQS --> Workers : Batch Poll (<= 10 msgs)
+Workers --> RDS
+Workers --> DocDB
+Workers --> S3
+Workers --> SNS : Publish High Alerts
+@enduml

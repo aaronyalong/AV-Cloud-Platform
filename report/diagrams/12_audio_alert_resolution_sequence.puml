@@ -1,0 +1,45 @@
+@startuml Audio_Alert_Resolution_Sequence
+title Audio Hazard Detection, Notification, Command Dispatch, and Resolution Sequence
+skinparam shadowing false
+
+actor "Vehicle / CARLA" as Veh
+participant "FastAPI / MediaStore" as API
+database "MongoDB 7" as Mongo
+participant "AudioDetector\n(1s Poll)" as Det
+participant "AlertNotifier\n(SNS / Log)" as Notif
+actor "Fleet Operator" as Op
+database "PostgreSQL 16" as PG
+
+Veh -> API : PUT /api/v1/media/upload?key=t-acme/.../siren.wav
+API --> Veh : 201 Created
+Veh -> API : POST /internal/v1/ingest\n(channel="event", type="audio_clip", evidence={audio: key})
+API -> Mongo : add_event()
+API --> Veh : 202 Accepted
+
+Det -> Mongo : events_awaiting_detection("audio_clip")
+Det -> API : media_store.read_bytes(key)
+Det -> Det : clip_features(40 mel bands x 3 stats)\nAudioModel.classify() -> ("siren", 0.94)
+Det -> Mongo : record_detection() [atomic if detection not exists]
+alt label != "background" and confidence >= 0.6 and alert_rule enabled
+  Det -> Mongo : create_alert(alert_type="Emergency Audio Detected",\nseverity="high", evidence={audio}, model_version)
+end
+
+Notif -> Mongo : alerts_awaiting_notification("high")
+Notif -> Mongo : mark_notified()
+Notif -> Notif : SnsNotifier.send() / LogNotifier.send()
+
+Op -> API : GET /api/v1/dashboard/summary & /api/v1/alerts (2s poll)
+API --> Op : Open alert + 5-min signed audio URL
+Op -> API : PATCH /api/v1/alerts/{id} {status:"ACKNOWLEDGED", version:1}
+Op -> API : POST /internal/v1/vehicles/{id}/commands {command:"PULL_OVER"}
+API -> PG : INSERT INTO vehicle_command (status='SENT')
+
+Veh -> API : GET /internal/v1/vehicles/{id}/commands?status=SENT
+API --> Veh : [PULL_OVER]
+Veh -> Veh : Decelerate to 0 km/h
+Veh -> API : POST /internal/v1/vehicles/{id}/commands/{cmd_id}/ack {status:"ACKED"}
+API -> PG : UPDATE vehicle_command SET status='ACKED'
+
+Op -> API : PATCH /api/v1/alerts/{id} {status:"RESOLVED", version:2, note:"..."}
+API -> Mongo : update_alert_status() [atomic version increment + history push]
+@enduml

@@ -1,0 +1,32 @@
+@startuml Simulator_Connectivity_State_Diagram
+title Vehicle Connectivity and Command Hold State Machine
+skinparam shadowing false
+skinparam nodesep 75
+skinparam ranksep 60
+
+[*] --> NEVER_CONNECTED : Vehicle & iot_device seeded\n(last_heartbeat_at = NULL)
+
+NEVER_CONNECTED --> ONLINE : First heartbeat\n(age <= 30 s)
+NEVER_CONNECTED --> SUSPENDED : tenant.status == 'SUSPENDED'
+
+state "Tenant Active" as Active {
+  state ONLINE
+  state STALE
+  state OFFLINE
+
+  ONLINE -down-> STALE : 30 s < age <= 90 s
+  STALE -up-> ONLINE : Heartbeat received\n(GREATEST updates ts)
+  STALE -down-> OFFLINE : age > 90 s\n[Raises "Vehicle Disconnected"]
+  ONLINE -right-> OFFLINE : Clean disconnect\n(last_disconnect_at >= last_heartbeat_at)
+  OFFLINE -left-> ONLINE : Heartbeat resumed\n[Auto-resolves disconnect alert]
+}
+
+Active --> SUSPENDED : tenant.status == 'SUSPENDED'
+SUSPENDED --> ONLINE : tenant.status == 'ACTIVE'\n& heartbeat <= 30 s
+
+note bottom of ONLINE
+  Command Guard (commands.py):
+  Allowed only when status in {ONLINE, STALE}.
+  OFFLINE / NEVER_CONNECTED / SUSPENDED -> HTTP 409.
+end note
+@enduml

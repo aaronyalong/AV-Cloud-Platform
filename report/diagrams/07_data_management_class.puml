@@ -1,0 +1,91 @@
+@startuml Data_Management_UML_Class_Diagram
+title Data and IoT Data Management Component - UML Class Diagram
+skinparam shadowing false
+
+class Envelope {
+  + schema_version : str = "sv.v1"
+  + msg_id : str
+  + tenant_id : str
+  + vehicle_id : str
+  + run_id : str
+  + ts : AwareDatetime
+  + channel : Channel
+  + data : dict
+  + client_id : str?
+  + rx_ts : datetime?
+  + to_message() : dict
+}
+
+class TelemetryData {
+  + speed_kmh : float
+  + x : float
+  + y : float
+  + heading_deg : float
+  + throttle : float
+  + brake : float
+  + steer : float
+}
+
+class EventData {
+  + type : str
+  + severity : Literal["low","medium","high"]
+}
+
+class CommandAck {
+  + command_id : UUID
+  + status : Literal["ACKED","REJECTED"]
+}
+
+class MessageIngestor {
+  - engine : AsyncEngine
+  - mongo_db : AsyncDatabase
+  + stats : Counter<str>
+  - _known_vehicles : set<(str, str)>
+  + handle(message : dict) : str
+  - _has_device(envelope : Envelope) : bool
+  - _raise_alert(docs, envelope, event) : void
+  + check_connectivity_alerts(tenant_ids : list<str>) : int
+  - _record_heartbeat(envelope : Envelope) : void
+  - _record_disconnect(envelope : Envelope) : void
+  - _record_ack(envelope : Envelope, ack : CommandAck) : str
+}
+
+class TenantDocuments {
+  - _db : AsyncDatabase
+  + tenant_id : str
+  - _vehicles : frozenset<str>?
+  - _scoped(query : dict) : dict
+  + add_telemetry_sample(envelope : Envelope) : bool
+  + telemetry_samples(vehicle_id, start, end, run_id?) : list<dict>
+  + latest_sample(vehicle_id : str) : dict?
+  + add_event(envelope : Envelope) : bool
+  + create_alert(...) : dict
+  + update_alert_status(...) : dict?
+  + clear_history() : dict<str, int>
+}
+
+interface MediaStore <<Protocol>> {
+  + download_url(tenant_id, key, expires_in_s) : str
+  + save_bytes(tenant_id, key, data) : object
+  + read_bytes(key) : bytes
+}
+
+class LocalMediaStore {
+  + root : Path
+  - _signing_key : bytes
+  + verified_path(key, expires, signature) : Path?
+}
+
+class S3MediaStore {
+  + bucket : str
+  - _client : boto3.Client
+}
+
+Envelope *-- TelemetryData : data (telemetry)
+Envelope *-- EventData : data (event)
+Envelope *-- CommandAck : data (cmd-ack)
+MessageIngestor --> Envelope : validates
+MessageIngestor --> TenantDocuments : delegates Mongo writes
+LocalMediaStore ..|> MediaStore
+S3MediaStore ..|> MediaStore
+@enduml

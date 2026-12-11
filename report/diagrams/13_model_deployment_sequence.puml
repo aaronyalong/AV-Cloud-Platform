@@ -1,0 +1,34 @@
+@startuml Model_Deployment_Rollback_Sequence
+title Model Registry - Zero-Downtime Deployment and Rollback Sequence
+skinparam shadowing false
+
+actor "AI Engineer /\nPlatform Admin" as Eng
+participant "FastAPI\n(/api/v1/models)" as API
+database "MongoDB 7\n(model_versions & model_deployments)" as Mongo
+participant "AudioDetector\n(1s Poll Worker)" as Det
+
+== Startup Registration ==
+Det -> Mongo : register("audio-hazard", "1.0", metrics=...)
+Det -> Mongo : register("audio-hazard", "2.0", metrics=...)
+opt No prior deployment
+  Det -> Mongo : deploy("audio-hazard", "1.0", "system")
+end
+
+== Live Upgrade to Version 2.0 ==
+Eng -> API : POST /api/v1/models/audio-hazard/deployments\n{version: "2.0", note: "Enable baby & dog alerts"}
+API -> API : enforce_permissions("models:deploy")
+API -> Mongo : Verify model:version exists in model_versions
+API -> Mongo : Check latest model_deployments != "2.0" (else 409)
+API -> Mongo : insert_one(model_deployments:\n{model, version:"2.0", previous_version:"1.0", deployed_by, note})
+API --> Eng : 201 Created
+
+Note over Det: Within <= 1.0 s (next poll_once)
+Det -> Mongo : use_deployed_model() -> deployed("audio-hazard") == "2.0"
+Det -> Det : load_model("2.0") from audio_models/audio-hazard-2.0.json
+Det -> Mongo : Subsequent audio_clip events classified with v2.0
+
+== Instant One-Click Rollback ==
+Eng -> API : POST /api/v1/models/audio-hazard/deployments\n{version: "1.0", note: "Rollback"}
+API -> Mongo : Append new deployment record (version="1.0", previous="2.0")
+Det -> Mongo : use_deployed_model() reloads "1.0" within 1.0 s
+@enduml

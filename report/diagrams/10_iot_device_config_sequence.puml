@@ -1,0 +1,36 @@
+@startuml Sensor_Configuration_Diagnostics_Sequence
+title IoT Device Manager - Desired/Reported Config Sync and Diagnostics Sequence
+skinparam shadowing false
+
+actor "Fleet Operator /\nTenant Admin" as Staff
+participant "FastAPI\n(/api/v1/vehicles/{id}/*)" as API
+database "PostgreSQL 16\n(RLS: av_app)" as PG
+participant "SensorAgent\n(1s Poll Worker)" as Agent
+
+Staff -> API : PUT /api/v1/vehicles/{id}/config\n(X-User-Role: staff, SensorConfiguration)
+API -> API : SensorConfiguration.for_device(device_type)
+API -> PG : tenant_transaction(tenant_id)\nUPDATE managed_sensor SET desired_config = ..., config_version = config_version + 1
+PG --> API : Updated row (PENDING_SYNC: config_version > reported_version)
+API --> Staff : HTTP 200 (desired_config, sync_status="PENDING_SYNC")
+
+Staff -> API : POST /api/v1/vehicles/{id}/commands\n(command="diagnostics" | "firmware_update")
+API -> PG : INSERT INTO sensor_command (status='SENT', expires_at=now()+60s)
+API --> Staff : HTTP 202 (command_id, status="SENT")
+
+loop Every 1.0 s
+  Agent -> PG : Expire overdue SENT/RUNNING commands
+  Agent -> PG : SELECT managed_sensor FOR UPDATE
+  Agent -> Agent : Compute network_policy() & audio_policy()
+  Agent -> PG : UPDATE managed_sensor SET reported_config = desired_config,\nreported_version = config_version, network_info = :info
+  Agent -> PG : SELECT sensor_command WHERE status IN ('SENT','RUNNING')
+  alt status == 'SENT'
+    Agent -> PG : UPDATE sensor_command SET status='RUNNING', started_at=now()
+  else status == 'RUNNING' and elapsed >= 2s
+    Agent -> PG : UPDATE sensor_command SET status='COMPLETED', completed_at=now(), result=:json
+  end
+end
+
+Staff -> API : GET /api/v1/vehicles/{id}/devices (2s UI poll)
+API -> PG : SELECT managed_sensor & active maintenance
+API --> Staff : sync_status="SYNCHRONIZED", status="ONLINE"
+@enduml
