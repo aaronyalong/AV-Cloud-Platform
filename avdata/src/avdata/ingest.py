@@ -15,7 +15,13 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from avdata.connectivity import OFFLINE, ONLINE, connectivity_status
 from avdata.media import MediaKey, MediaKeyError
-from avdata.messages import CommandAck, Envelope, EventData, TelemetryData
+from avdata.messages import (
+    CommandAck,
+    Envelope,
+    EventData,
+    TelemetryData,
+    scenario_name,
+)
 from avdata.mongo import TenantDocuments
 from avdata.postgres import tenant_transaction
 
@@ -154,6 +160,8 @@ class MessageIngestor:
             evidence=evidence,
             confidence=confidence,
             model_version=str(model_version) if model_version is not None else None,
+            run_id=envelope.run_id,
+            scenario=scenario_name(envelope.data),
         )
         self.stats["alert"] += 1
 

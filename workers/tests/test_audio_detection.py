@@ -8,20 +8,22 @@ import pytest
 
 from avdata.media import LocalMediaStore
 from avdata.messages import Envelope
+from avdata.models import AlreadyDeployed, UnknownModelVersion
 from avdata.mongo import TenantDocuments
 from workers.audio import (
     BACKGROUND,
-    CLASSES,
     CLIPS_DIR,
+    MODEL_NAME,
     SAMPLE_RATE,
     AudioError,
+    available_versions,
     clip_features,
     load_model,
     read_wav,
     resample,
     write_wav,
 )
-from workers.detection import AudioDetector
+from workers.detection import ALERT_FOR_SOUND, MIN_CONFIDENCE, AudioDetector
 from workers.queue import InProcessQueue
 from workers.simulator import AUDIO_PLAYLIST, Simulator
 
@@ -40,22 +42,44 @@ def tone(hz: float, rate: int, seconds: float = 1.0) -> np.ndarray:
 # ---- The model
 
 
-def test_model_recognises_every_demo_clip():
-    """The demo clips come from the dataset fold the model was not trained on."""
-    model = load_model()
-    assert model.classes == CLASSES
-    for name in AUDIO_PLAYLIST:
-        label, confidence = model.classify(clip(name))
-        assert label == name.rsplit("-", 1)[0], name
-        assert confidence >= 0.8, name
+def test_there_are_two_versions_and_the_second_hears_more():
+    assert available_versions() == ["1.0", "2.0"]
+    first, second = load_model("1.0"), load_model("2.0")
+    assert first.classes == (BACKGROUND, "siren", "car_horn", "glass_breaking")
+    assert second.classes == (*first.classes, "crying_baby", "dog")
+    assert load_model().version == "1.0"  # what a fresh installation deploys
+    # Every sound a version can name raises an alert, except background.
+    assert set(second.classes) - {BACKGROUND} == set(ALERT_FOR_SOUND)
 
 
-def test_model_records_how_it_was_measured():
-    metrics = load_model().metrics
+@pytest.mark.parametrize("version", ["1.0", "2.0"])
+def test_each_version_recognises_the_demo_clips_of_the_sounds_it_was_taught(version):
+    """The demo clips come from the dataset fold no version was trained on."""
+    model = load_model(version)
+    taught = 0
+    for path in sorted(CLIPS_DIR.glob("*.wav")):
+        sound = path.stem.rsplit("-", 1)[0]
+        label, confidence = model.classify(path.read_bytes())
+        if sound in model.classes:
+            taught += 1
+            assert label == sound, path.stem
+            assert confidence >= 0.8, path.stem
+        else:
+            # A sound it was never taught must not raise an alert in the demo.
+            assert label == BACKGROUND or confidence < MIN_CONFIDENCE, path.stem
+    assert taught >= 2 * (len(model.classes) - 1) + 3
+    assert {name.rsplit("-", 1)[0] for name in AUDIO_PLAYLIST} <= set(model.classes)
+
+
+@pytest.mark.parametrize("version", ["1.0", "2.0"])
+def test_each_version_records_how_it_was_measured(version):
+    model = load_model(version)
+    metrics = model.metrics
+    assert model.description
     assert metrics["dataset"] == "ESC-50"
     assert metrics["test_accuracy"] >= 0.9
     assert metrics["cross_validation_accuracy"] >= 0.85
-    assert set(metrics["recall"]) == set(CLASSES)
+    assert set(metrics["recall"]) == set(metrics["precision"]) == set(model.classes)
 
 
 def test_features_describe_a_clip_with_120_numbers():
@@ -200,6 +224,106 @@ async def test_unreadable_or_foreign_clips_are_marked_and_skipped(
     assert [a["vehicle_id"] for a in alerts] == ["veh-09"]
     assert detector.stats == {"siren": 1, "alert": 1, "unreadable": 2}
     assert await detector.poll_once() == 0  # failures are not retried forever
+
+
+# ---- Deployment: the detector uses the version the registry says is deployed
+
+
+@pytest.mark.anyio
+async def test_publishing_registers_every_version_and_deploys_the_first_once(
+    detector,
+):
+    await detector.publish_models()
+    await detector.publish_models()  # as on every restart of the worker
+    registry = detector.registry
+    versions = await registry.versions(MODEL_NAME)
+    assert [v["version"] for v in versions] == ["1.0", "2.0"]
+    assert versions[1]["hazards"][-2:] == [
+        {
+            "sound": "crying_baby",
+            "alert_type": "Passenger Sound Detected",
+            "severity": "high",
+        },
+        {"sound": "dog", "alert_type": "Animal Sound Detected", "severity": "medium"},
+    ]
+    assert versions[1]["metrics"] == load_model("2.0").metrics
+    (first,) = await registry.deployments(MODEL_NAME)
+    assert (first["version"], first["deployed_by"]) == ("1.0", "system")
+
+    # A restart keeps whatever staff deployed.
+    await registry.deploy(MODEL_NAME, "2.0", "ai@example.com")
+    await detector.publish_models()
+    assert (await registry.deployed(MODEL_NAME))["version"] == "2.0"
+
+
+@pytest.mark.anyio
+async def test_deploying_a_version_changes_what_the_detector_hears_and_back(
+    worker, detector, tmp_path
+):
+    await detector.publish_models()
+    registry = detector.registry
+    docs = TenantDocuments(worker.mongo_db, "t-acme")
+
+    # 1.0 was never taught a baby crying, so the clip raises nothing.
+    await upload(worker, tmp_path, "crying_baby-1")
+    assert await detector.poll_once() == 1
+    assert await open_alerts(worker) == []
+
+    deployed = await registry.deploy(MODEL_NAME, "2.0", "ai@example.com", " Trial ")
+    assert (deployed["previous_version"], deployed["note"]) == ("1.0", "Trial")
+    await upload(worker, tmp_path, "crying_baby-1", seconds=1)
+    assert await detector.poll_once() == 1
+    (alert,) = await open_alerts(worker)
+    assert (alert["alert_type"], alert["severity"]) == (
+        "Passenger Sound Detected",
+        "high",
+    )
+    assert alert["model_version"] == "audio-hazard 2.0"
+    assert "a baby crying" in alert["description"]
+
+    # Rolling back is deploying the earlier version.
+    await registry.deploy(MODEL_NAME, "1.0", "ai@example.com", "Rollback")
+    await upload(worker, tmp_path, "dog-1", vehicle="veh-09", seconds=2)
+    assert await detector.poll_once() == 1
+    assert len(await open_alerts(worker)) == 1
+    events = await docs.detections("audio_clip", T0)
+    assert [e["detection"]["model_version"] for e in events] == ["1.0", "2.0", "1.0"]
+    assert [d["version"] for d in await registry.deployments(MODEL_NAME)] == [
+        "1.0",
+        "2.0",
+        "1.0",
+    ]
+
+
+@pytest.mark.anyio
+async def test_only_a_registered_version_that_is_not_in_use_can_be_deployed(detector):
+    await detector.publish_models()
+    registry = detector.registry
+    with pytest.raises(UnknownModelVersion):
+        await registry.deploy(MODEL_NAME, "3.0", "ai@example.com")
+    with pytest.raises(UnknownModelVersion):
+        await registry.deploy("no-such-model", "1.0", "ai@example.com")
+    with pytest.raises(AlreadyDeployed):
+        await registry.deploy(MODEL_NAME, "1.0", "ai@example.com")
+    assert len(await registry.deployments(MODEL_NAME)) == 1
+
+
+@pytest.mark.anyio
+async def test_detector_keeps_its_model_when_the_deployed_one_cannot_be_loaded(
+    worker, detector, tmp_path
+):
+    """Another worker may have registered a version this one has no file for."""
+    await detector.publish_models()
+    registry = detector.registry
+    await registry.register(
+        MODEL_NAME, "9.9", description="", classes=[], hazards=[], metrics={}
+    )
+    await registry.deploy(MODEL_NAME, "9.9", "ai@example.com")
+    await upload(worker, tmp_path, "siren-1")
+    assert await detector.poll_once() == 1
+    assert detector.model.version == "1.0"
+    (alert,) = await open_alerts(worker)
+    assert alert["model_version"] == "audio-hazard 1.0"
 
 
 # ---- The simulator's clips

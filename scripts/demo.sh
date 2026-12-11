@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Start the whole DIM demo: databases, schema, indexes, seed data, API, and
 # the simulator plus ingest worker. Ctrl-C stops everything except Docker.
-# Extra arguments go to the simulator, e.g. --stop veh-09 or --replay-duplicates 20
+# Extra arguments go to the simulator, e.g. --stop veh-09, --replay-duplicates 20,
+# or --calm for a fleet that raises no alerts of its own
 # On a server such as EC2, API_HOST=0.0.0.0 makes the API reachable from other
 # machines. Sign-in is still a stub, so limit who can reach the port.
 set -euo pipefail

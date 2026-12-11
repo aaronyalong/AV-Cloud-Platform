@@ -272,6 +272,29 @@ class TenantDocuments:
         )
         return result.modified_count == 1
 
+    async def detections(
+        self, event_type: str, since: datetime, limit: int = 500
+    ) -> list[dict]:
+        """Events of this type that a detector has analysed, newest first."""
+        query = {
+            "tenant_id": self.tenant_id,
+            "type": event_type,
+            "ts": {"$gte": since},
+            "detection": {"$exists": True},
+        }
+        cursor = self._db[EVENTS].find(self._scoped(query)).sort("ts", -1).limit(limit)
+        return [_format_event(doc) async for doc in cursor]
+
+    async def existing_alert_ids(self, alert_ids: list[str]) -> set[str]:
+        """Which of these ids belong to an alert of this tenant."""
+        if not alert_ids:
+            return set()
+        cursor = self._db[ALERTS].find(
+            {"tenant_id": self.tenant_id, "alert_id": {"$in": alert_ids}},
+            {"alert_id": 1},
+        )
+        return {doc["alert_id"] async for doc in cursor}
+
     async def create_alert(
         self,
         *,
@@ -288,8 +311,14 @@ class TenantDocuments:
         confidence: float | None = None,
         model_version: str | None = None,
         assignee: str | None = None,
+        run_id: str | None = None,
+        scenario: str | None = None,
     ) -> dict:
-        """Create and store a tenant-scoped alert."""
+        """Create and store a tenant-scoped alert.
+
+        run_id and scenario say which simulation run and scripted scenario the
+        alert came from, when the vehicle reported them.
+        """
         if not vehicle_id:
             raise ValueError("vehicle_id is required")
 
@@ -332,6 +361,10 @@ class TenantDocuments:
             doc["model_version"] = model_version
         if cleaned_assignee is not None:
             doc["assignee"] = cleaned_assignee
+        if run_id:
+            doc["run_id"] = run_id
+        if scenario:
+            doc["scenario"] = scenario
         await self._db[ALERTS].insert_one(doc)
         return _format_alert(doc)
 
@@ -589,6 +622,26 @@ class TenantDocuments:
         cursor = await self._db[ALERTS].aggregate(pipeline)
         return {doc["_id"]: int(doc["count"]) async for doc in cursor}
 
+    async def history_counts(self) -> dict[str, int]:
+        """How many alerts, events, and telemetry buckets this tenant has stored."""
+        return {
+            name: await self._db[name].count_documents({"tenant_id": self.tenant_id})
+            for name in (ALERTS, EVENTS, TELEMETRY)
+        }
+
+    async def clear_history(self) -> dict[str, int]:
+        """Delete this tenant's alerts, events, and telemetry, and put its alert
+        rules back to the defaults. For resetting a demo; returns what was deleted.
+        """
+        deleted = {}
+        for name in (ALERTS, EVENTS, TELEMETRY):
+            result = await self._db[name].delete_many({"tenant_id": self.tenant_id})
+            deleted[name] = result.deleted_count
+        await self._db[ALERT_RULES].delete_one(
+            {"_id": self.tenant_id, "tenant_id": self.tenant_id}
+        )
+        return deleted
+
     async def get_alert_preferences(self) -> dict:
         """Per-tenant alert subscriptions and minimum confidence thresholds."""
         all_types = [
@@ -699,6 +752,8 @@ def _format_alert(doc: dict) -> dict:
         "confidence": doc.get("confidence"),
         "model_version": doc.get("model_version"),
         "assignee": doc.get("assignee"),
+        "run_id": doc.get("run_id"),
+        "scenario": doc.get("scenario"),
         "created_at": doc["created_at"],
         "version": doc.get("version", 0),
         "history": doc.get("history", []),

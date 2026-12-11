@@ -3,6 +3,9 @@
 It polls for stored audio_clip events that have no detection yet, so it works
 the same whether an event arrived through the queue or the HTTP ingest route.
 Each event is analysed once; the result is kept on the event.
+
+The model it uses is the version deployed in the model registry. It checks on
+every poll, so a deployment or a rollback takes effect within a second.
 """
 
 import asyncio
@@ -13,13 +16,21 @@ from datetime import UTC, datetime
 from pymongo.asynchronous.database import AsyncDatabase
 
 from avdata.media import MediaKey, MediaKeyError, MediaStore
+from avdata.messages import scenario_name
+from avdata.models import ModelRegistry
 from avdata.mongo import TenantDocuments
-from workers.audio import AudioError, AudioModel, load_model
+from workers.audio import (
+    DEFAULT_VERSION,
+    MODEL_NAME,
+    AudioError,
+    AudioModel,
+    available_versions,
+    load_model,
+)
 
 logger = logging.getLogger(__name__)
 
 AUDIO_EVENT = "audio_clip"
-MODEL_NAME = "audio-hazard"
 POLL_INTERVAL_S = 1.0
 # Below this confidence a hazard sound is recorded on the event but raises no alert.
 MIN_CONFIDENCE = 0.6
@@ -28,6 +39,8 @@ ALERT_FOR_SOUND = {
     "siren": ("Emergency Audio Detected", "high", "a siren"),
     "glass_breaking": ("Glass Break-in Detected", "high", "breaking glass"),
     "car_horn": ("Vehicle Alarm Triggered", "medium", "a car horn"),
+    "crying_baby": ("Passenger Sound Detected", "high", "a baby crying"),
+    "dog": ("Animal Sound Detected", "medium", "a dog barking"),
 }
 
 
@@ -43,10 +56,61 @@ class AudioDetector:
         self.media_store = media_store
         self.tenant_ids = tenant_ids
         self.model = model or load_model()
+        self.registry = ModelRegistry(mongo_db)
         self.stats: Counter[str] = Counter()
+        self._unusable: str | None = None
+
+    async def publish_models(self) -> None:
+        """Register every version this worker can run. On a fresh installation,
+        deploy the default one."""
+        for version in available_versions():
+            model = load_model(version)
+            await self.registry.register(
+                MODEL_NAME,
+                version,
+                description=model.description,
+                classes=list(model.classes),
+                hazards=[
+                    {
+                        "sound": sound,
+                        "alert_type": ALERT_FOR_SOUND[sound][0],
+                        "severity": ALERT_FOR_SOUND[sound][1],
+                    }
+                    for sound in model.classes
+                    if sound in ALERT_FOR_SOUND
+                ],
+                metrics=model.metrics,
+            )
+        if await self.registry.deployed(MODEL_NAME) is None:
+            await self.registry.deploy(
+                MODEL_NAME, DEFAULT_VERSION, "system", "First deployment."
+            )
+
+    async def use_deployed_model(self) -> None:
+        """Switch to the deployed version, if it is not the one in use."""
+        deployment = await self.registry.deployed(MODEL_NAME)
+        if deployment is None or deployment["version"] == self.model.version:
+            return
+        version = deployment["version"]
+        try:
+            self.model = load_model(version)
+        except (OSError, ValueError, KeyError) as error:
+            # Keep working with the version in hand. Say so once, not every poll.
+            if self._unusable != version:
+                self._unusable = version
+                logger.warning(
+                    "Cannot load %s %s, still using %s: %s",
+                    MODEL_NAME,
+                    version,
+                    self.model.version,
+                    error,
+                )
+            return
+        logger.info("Audio detector now uses %s %s", MODEL_NAME, version)
 
     async def poll_once(self) -> int:
         """Analyse every waiting clip. Returns how many were analysed."""
+        await self.use_deployed_model()
         analysed = 0
         for tenant_id in self.tenant_ids:
             docs = TenantDocuments(self.mongo_db, tenant_id)
@@ -119,6 +183,8 @@ class AudioDetector:
             evidence={"audio": event["data"]["evidence"]["audio"]},
             confidence=detection["confidence"],
             model_version=f"{MODEL_NAME} {self.model.version}",
+            run_id=event["run_id"],
+            scenario=scenario_name(event["data"]),
         )
         self.stats["alert"] += 1
 

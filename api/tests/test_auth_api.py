@@ -61,7 +61,7 @@ def test_every_page_loads_the_sign_in_script_before_its_own(client):
     assert "Authorization" in client.get("/assets/auth.js").text
     for path in PAGES:
         page = client.get(path).text
-        assert page.index("/assets/auth.js") < page.index("/assets/navigation.js")
+        assert page.index("/assets/auth.js") < page.index("/assets/shell.js")
 
 
 def test_signing_in_returns_a_token_and_the_users_profile(client):
@@ -218,6 +218,11 @@ def test_permission_rules_cover_reads_changes_and_unlisted_routes():
         == "ingest:write"
     )
     assert required_permission("POST", "/internal/v1/ingest") == "ingest:write"
+    assert required_permission("PUT", "/api/v1/media/upload") == "ingest:write"
+    assert (
+        required_permission("GET", "/internal/v1/vehicles/v/commands")
+        == "commands:read"
+    )
     # A change no rule names is refused for every role.
     unlisted = required_permission("DELETE", "/api/v1/vehicles/v")
     assert all(unlisted not in granted for granted in PERMISSIONS.values())

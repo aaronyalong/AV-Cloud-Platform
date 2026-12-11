@@ -4,144 +4,58 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Alert Management · AV Cloud Platform</title>
+<link rel="stylesheet" href="/assets/app.css">
 <style>
-  :root {
-    --bg: #f6f7f9; --panel: #fff; --text: #1d2330; --muted: #5f6b7a; --line: #e3e6eb;
-    --accent: #2f6fde; --row-hover: #f0f4fb; --row-selected: #e4edfc;
-    --online-bg: #e3f6e8; --online-fg: #146c2e;
-    --stale-bg: #fff3d6; --stale-fg: #8a5a00;
-    --offline-bg: #fde4e2; --offline-fg: #a3261b;
-    --never-bg: #eceef1; --never-fg: #4a5361;
-    --suspended-bg: #ece6fa; --suspended-fg: #5b3aa8;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #12151b; --panel: #1b2029; --text: #e6e9ee; --muted: #9aa4b2; --line: #2c333f;
-      --accent: #6b9cff; --row-hover: #222a36; --row-selected: #24324a;
-      --online-bg: #133a22; --online-fg: #7ee2a0;
-      --stale-bg: #3d3011; --stale-fg: #f3c96b;
-      --offline-bg: #43201d; --offline-fg: #ff9d93;
-      --never-bg: #2a2f38; --never-fg: #b4bcc8;
-      --suspended-bg: #2e2645; --suspended-fg: #c4b2ff;
-    }
-  }
-  * { box-sizing: border-box; }
-  body { margin: 0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
-  header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; padding: 16px 24px; background: var(--panel); border-bottom: 1px solid var(--line); }
-  header h1 { margin: 0; font-size: 19px; }
-  header .sub { color: var(--muted); font-size: 13px; }
-  .nav { display: flex; gap: 8px; }
-  .nav a { text-decoration: none; font-size: 13px; font-weight: 600; padding: 5px 11px; border-radius: 6px; border: 1px solid var(--line); color: var(--text); }
-  .nav a:hover { background: var(--row-hover); }
-  .nav a.active { background: var(--row-selected); border-color: var(--accent); color: var(--accent); }
-  label { font-size: 14px; color: var(--muted); }
-  select { margin-left: 6px; font: inherit; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--text); }
-  .refresh { margin-left: auto; color: var(--muted); font-size: 13px; }
-  main { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 20px; padding: 20px 24px; }
-  @media (max-width: 860px) { main { grid-template-columns: 1fr; padding: 16px; } header { padding: 14px 16px; } }
-  section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; min-width: 0; }
-  h2 { margin: 0 0 12px; font-size: 16px; }
-  h3 { margin: 18px 0 8px; font-size: 14px; }
-  table { width: 100%; border-collapse: collapse; }
-  th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid var(--line); }
-  th { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; }
-  tbody tr { cursor: pointer; }
-  tbody tr:hover { background: var(--row-hover); }
-  tbody tr.selected { background: var(--row-selected); }
-  tbody tr:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
-  .muted { color: var(--muted); }
-  .sev { font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 999px; text-transform: capitalize; white-space: nowrap; }
-  .sev.high { background: var(--offline-bg); color: var(--offline-fg); }
-  .sev.medium, .sev.low { background: var(--stale-bg); color: var(--stale-fg); }
-  .status-pill { display: inline-flex; align-items: center; font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 999px; white-space: nowrap; }
-  .status-pill.ACTIVE, .status-pill.OCCURRED, .status-pill.REPORTED, .status-pill.OPEN, .status-pill.DISPATCHED {
-    background: var(--offline-bg); color: var(--offline-fg);
-  }
-  .status-pill.ACKNOWLEDGED { background: var(--row-selected); color: var(--accent); }
-  .status-pill.FALSE_ALARM { background: var(--suspended-bg); color: var(--suspended-fg); }
-  .status-pill.RESOLVED { background: var(--online-bg); color: var(--online-fg); }
-  .cat-tag { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 999px; background: var(--never-bg); color: var(--never-fg); }
-  .stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
-  .stat { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
-  .stat .k { font-size: 12px; color: var(--muted); margin-bottom: 2px; }
-  .stat .v { font-size: 15px; font-weight: 650; }
-  .detail-meta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; font-size: 14px; }
-  .detail-meta .k { font-size: 12px; color: var(--muted); }
-  .detail-desc { margin-top: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; font-size: 14px; }
-  .detail-desc .k { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
-  .evidence-box { margin-top: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; display: grid; gap: 10px; }
+  .stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .stat .v { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+  .detail-meta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+  .detail-desc { margin-top: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+  .detail-desc .k { margin-bottom: 4px; }
+  .evidence-box { margin-top: 12px; padding: 12px; border: 1px solid var(--accent); border-radius: 8px; background: var(--accent-soft); display: grid; gap: 10px; }
   .evidence-box audio { width: 100%; height: 36px; }
   .evidence-box img { max-width: 100%; border-radius: 6px; border: 1px solid var(--line); display: block; }
-  .filters { display: flex; flex-wrap: wrap; gap: 10px 16px; margin-bottom: 10px; align-items: center; }
   .update-inputs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 10px; }
-  .update-inputs label { display: grid; gap: 4px; font-size: 13px; }
-  .update-inputs input { font: inherit; padding: 6px 9px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--text); }
-  .rules-panel { margin: 0 24px 20px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
-  .rules-panel summary { cursor: pointer; font-weight: 600; font-size: 15px; }
+  .update-inputs label { display: grid; gap: 4px; }
+  .update-inputs input { width: 100%; }
+  #alert-history { margin: 0; padding-left: 18px; font-size: 13.5px; }
+  #alert-history li { padding: 2px 0; }
+  .rules-panel { margin-top: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+  .rules-panel summary { cursor: pointer; font-weight: 600; }
   .rules-grid { display: grid; gap: 8px; margin: 12px 0; }
-  .rule-row { display: grid; grid-template-columns: minmax(0, 1fr) auto 110px; gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
-  .rule-row input[type="number"] { width: 100%; font: inherit; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--text); }
-  .actions-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-  button { font: inherit; font-weight: 600; padding: 7px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--text); cursor: pointer; }
-  button:hover:not(:disabled) { background: var(--row-hover); border-color: var(--accent); }
-  button:disabled { opacity: .6; cursor: not-allowed; }
-  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .rule-row { display: grid; grid-template-columns: minmax(0, 1fr) auto 110px; gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
+  .rule-row input[type="number"] { width: 100%; }
   button.ack.current { border-color: var(--accent); background: var(--row-selected); color: var(--accent); }
   button.resolve { border-color: var(--online-fg); background: var(--online-bg); color: var(--online-fg); }
   button.resolve:hover:not(:disabled) { filter: brightness(0.96); background: var(--online-bg); border-color: var(--online-fg); }
   button.false-alarm.current { border-color: var(--suspended-fg); background: var(--suspended-bg); color: var(--suspended-fg); }
-  .note { margin-top: 10px; font-size: 14px; }
-  .note.ok { color: var(--online-fg); }
-  .note.warn { color: var(--offline-fg); }
-  .status-pill.SENT { background: var(--stale-bg); color: var(--stale-fg); }
-  .status-pill.ACKED { background: var(--online-bg); color: var(--online-fg); }
-  .status-pill.REJECTED, .status-pill.EXPIRED { background: var(--offline-bg); color: var(--offline-fg); }
-  .commands { list-style: none; margin: 10px 0 0; padding: 0; }
-  .commands li { display: flex; gap: 10px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
-  .commands li:last-child { border-bottom: 0; }
-  .commands .when { font-variant-numeric: tabular-nums; color: var(--muted); min-width: 72px; }
-  .error { margin: 16px 24px 0; padding: 10px 14px; border-radius: 8px; background: var(--offline-bg); color: var(--offline-fg); }
-  .legend { font-size: 13px; color: var(--muted); margin-top: 10px; }
-  footer { padding: 0 24px 20px; font-size: 12px; color: var(--muted); }
+  @media (max-width: 560px) { .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 </style>
 <script src="/assets/auth.js"></script>
-<script src="/assets/navigation.js" defer></script>
-<style>.nav{flex-wrap:wrap}header:has(.nav){flex-wrap:wrap}</style>
 </head>
 <body>
-<header>
-  <div>
-    <h1>Alert Management</h1>
-    <div class="sub">AV Cloud Platform · Alert Tracking &amp; Monitoring</div>
-  </div>
-  <nav class="nav" aria-label="Primary">
-    <a href="/dashboard" id="overview-link">Dashboard</a>
-    <a href="/" id="dash-link">Vehicles</a>
-    <a href="/alerts" class="active" id="alerts-link">Alert Management</a>
-    <a href="/alert-simulator" id="sim-link">Alert Simulator</a>
-  </nav>
-  <label>Tenant
-    <select id="tenant">
-      <option value="t-acme">t-acme · Acme Logistics</option>
-      <option value="t-beta">t-beta · Beta Mobility</option>
-    </select>
-  </label>
-  <span class="refresh" id="refreshed">Loading…</span>
-</header>
-<div class="error" id="error" hidden></div>
+<script src="/assets/shell.js"></script>
 <main>
-  <section>
+  <div class="page-head">
+    <div>
+      <h1>Alert Management</h1>
+      <p>Review each alert's evidence, then acknowledge it, resolve it, or mark it a false alarm.</p>
+    </div>
+  </div>
+  <div class="error" id="error" hidden></div>
+  <div class="split">
+  <section class="list-panel">
     <h2 id="list-title">Active Alerts</h2>
     <div class="filters">
       <label>View <select id="alert-view"><option value="active">Unresolved alerts</option><option value="all">All alerts and history</option></select></label>
       <label>Category <select id="filter-category"><option value="">All categories</option></select></label>
       <label>Severity <select id="filter-severity"><option value="">All</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select></label>
     </div>
-    <table>
-      <thead><tr><th>Vehicle</th><th>Alert</th><th>Severity</th><th>Status</th><th>Created</th></tr></thead>
-      <tbody id="alerts-body"><tr><td colspan="5" class="muted">Loading…</td></tr></tbody>
-    </table>
+    <div class="table-wrap">
+      <table class="pick">
+        <thead><tr><th>Vehicle</th><th>Alert</th><th>Severity</th><th>Status</th><th>Created</th></tr></thead>
+        <tbody id="alerts-body"><tr><td colspan="5" class="muted">Loading…</td></tr></tbody>
+      </table>
+    </div>
     <div class="legend" id="list-description">Shows unresolved alerts. Resolved and False Alarm alerts leave the open feed; choose All alerts and history to review them.</div>
   </section>
   <section>
@@ -160,22 +74,25 @@
         <div><div class="k">Alert ID</div><div class="mono" id="d-id">–</div></div>
         <div><div class="k">Confidence</div><div id="d-confidence">–</div></div>
         <div><div class="k">Assignee</div><div id="d-assignee">–</div></div>
+        <div><div class="k">Scenario</div><div id="d-scenario">–</div></div>
+        <div><div class="k">Simulation run</div><div class="mono" id="d-run">–</div></div>
       </div>
       <div class="detail-desc">
         <div class="k">Description</div>
         <div id="d-description" class="muted">No description provided.</div>
       </div>
       <div class="evidence-box" id="evidence-wrap" hidden>
-        <div class="k" style="font-size:12px;color:var(--muted);">Captured evidence</div>
+        <div class="k">Captured evidence</div>
         <div id="evidence-audio-wrap" hidden>
           <audio id="evidence-audio" controls preload="none"></audio>
         </div>
         <div id="evidence-frame-wrap" hidden>
           <img id="evidence-frame" alt="Captured vehicle frame">
         </div>
-        <div id="evidence-error" class="muted" style="font-size:13px;" hidden></div>
+        <div id="evidence-error" class="muted" hidden></div>
       </div>
       <h3>Action history</h3><ul id="alert-history"></ul>
+      <div data-needs="alerts:act">
       <h3>Update status</h3>
       <div class="update-inputs">
         <label>Action note <input id="status-note" maxlength="1000" placeholder="Optional incident note"></label>
@@ -187,28 +104,32 @@
         <button type="button" class="false-alarm" data-status="FALSE_ALARM">False Alarm</button>
       </div>
       <div id="action-note" class="note" role="status"></div>
+      </div>
+      <div data-needs="commands:send">
       <h3>Vehicle response</h3>
       <div class="actions-bar" id="command-actions">
         <button type="button" data-command="SLOW_DOWN">Send slow-down</button>
         <button type="button" data-command="PULL_OVER">Send pull-over</button>
       </div>
       <div id="command-note" class="note" role="status"></div>
+      </div>
       <ul class="commands" id="alert-commands"></ul>
     </div>
-    <p class="muted" id="detail-empty">Click an alert row to view details and update its status.</p>
+    <p class="muted" id="detail-empty">Select an alert to see its evidence and update its status.</p>
     <div id="empty-note" class="note ok" role="status" hidden></div>
   </section>
-</main>
-<details class="rules-panel" id="rules-panel">
-  <summary>Alert Rules &amp; Local Subscriptions</summary>
-  <p class="muted" style="margin:8px 0 0;font-size:13px;">Toggle which incoming vehicle/audio events raise alerts for this tenant and set minimum AI confidence cutoffs (0–100%).</p>
+  </div>
+  <details class="rules-panel" id="rules-panel">
+  <summary>Alert rules</summary>
+  <p class="muted" style="margin:8px 0 0;">Choose which vehicle and audio events raise alerts for this tenant, and the lowest model confidence (0 to 100%) that counts.</p>
   <div class="rules-grid" id="rules-grid"></div>
   <div class="actions-bar">
     <button type="button" id="save-rules">Save rules</button>
     <span id="rules-note" class="note" style="margin:0;" role="status"></span>
   </div>
-</details>
-<footer>Shows the newest 200 matching alerts. Statistics and CSV cover the full selected reporting window. Refreshes every 2 seconds.</footer>
+  </details>
+</main>
+<footer>Shows the newest 200 matching alerts. Refreshes every 2 seconds.</footer>
 
 <script>
 const REFRESH_MS = 2000;
@@ -263,7 +184,8 @@ function ago(iso, asOf) {
   const s = Math.max(0, Math.round((new Date(asOf) - new Date(iso)) / 1000));
   if (s < 60) return `${s} s ago`;
   if (s < 3600) return `${Math.floor(s / 60)} min ago`;
-  return `${Math.floor(s / 3600)} h ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  return `${Math.floor(s / 86400)} d ago`;
 }
 
 function statusPill(status) {
@@ -313,9 +235,17 @@ function renderAlertsTable(alerts, asOf) {
     const statusTd = document.createElement("td");
     statusTd.append(statusPill(a.status));
 
+    const typeTd = cell(a.alert_type);
+    if (a.scenario) {
+      const scenario = document.createElement("div");
+      scenario.className = "scenario-line";
+      scenario.textContent = `Scenario: ${a.scenario}`;
+      typeTd.append(scenario);
+    }
+
     tr.append(
       cell(a.vehicle_id, "mono"),
-      cell(a.alert_type),
+      typeTd,
       sevTd,
       statusTd,
       cell(ago(a.created_at, asOf), "muted"),
@@ -368,6 +298,8 @@ function renderDetail(alert) {
     ? `${Math.round(alert.confidence * 100)}%${alert.model_version ? ` (${alert.model_version})` : ""}`
     : "–";
   $("d-assignee").textContent = alert.assignee || "Unassigned";
+  $("d-scenario").textContent = alert.scenario || "–";
+  $("d-run").textContent = alert.run_id || "–";
 
   const desc = $("d-description");
   desc.className = alert.description ? "" : "muted";
@@ -697,7 +629,7 @@ async function refresh() {
     }
     renderAlertsTable(alerts, asOf);
     $("error").hidden = true;
-    $("refreshed").textContent = `Updated ${new Date().toLocaleTimeString()}`;
+    $("updated").textContent = `Updated ${new Date().toLocaleTimeString()}`;
   } catch (err) {
     $("error").textContent = `Could not reach the API: ${err.message}`;
     $("error").hidden = false;

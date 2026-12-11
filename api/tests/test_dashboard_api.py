@@ -190,11 +190,13 @@ def test_dashboard_page_is_served_and_linked_from_the_other_pages(client):
     page = client.get("/dashboard")
     assert page.status_code == 200
     assert page.headers["content-type"].startswith("text/html")
-    assert "Fleet dashboard" in page.text
+    assert "Fleet Dashboard" in page.text
     assert SUMMARY in page.text
     assert MAP in page.text
+    # The shared header holds the links, so a page that loads it links here.
+    assert '"/dashboard"' in client.get("/assets/shell.js").text
     for path in ("/", "/alerts", "/alert-simulator", "/devices"):
-        assert 'href="/dashboard"' in client.get(path).text
+        assert "/assets/shell.js" in client.get(path).text
 
 
 def test_online_level_thresholds():

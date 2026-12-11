@@ -3,6 +3,7 @@
     uv run --env-file .env python -m workers.pipeline
     uv run --env-file .env python -m workers.pipeline --stop veh-09
     uv run --env-file .env python -m workers.pipeline --replay-duplicates 20
+    uv run --env-file .env python -m workers.pipeline --calm
 
 The audio detector runs alongside them, classifying the sound clips the
 vehicles upload, and the alert notifier announces new high-severity alerts.
@@ -24,6 +25,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from avdata import mongo as avmongo
 from avdata.media import MediaStore, open_media_store
+from workers.audio import MODEL_NAME
 from workers.detection import AudioDetector
 from workers.devices import SensorAgent
 from workers.downlink import CommandDownlink
@@ -63,6 +65,12 @@ def parse_args() -> argparse.Namespace:
         metavar="SECONDS",
         help="when the replay happens (default 15)",
     )
+    parser.add_argument(
+        "--calm",
+        action="store_true",
+        help="the simulated vehicles only drive: no collisions or sound clips,"
+        " so the only alerts are the ones a scenario raises",
+    )
     return parser.parse_args()
 
 
@@ -89,14 +97,6 @@ def start_detector(mongo_db, media_store: MediaStore) -> AudioDetector | None:
     except (OSError, ValueError, KeyError) as error:
         logger.warning("Audio detector not started: %s", error)
         return None
-    metrics = detector.model.metrics
-    logger.info(
-        "Audio detector: model %s, %.1f%% accurate on %d held-out %s clips",
-        detector.model.version,
-        100 * metrics["test_accuracy"],
-        metrics["test_clips"],
-        metrics["dataset"],
-    )
     return detector
 
 
@@ -143,6 +143,12 @@ async def main() -> None:
         "Amazon SNS" if topic_arn else "log only",
     )
     detector = start_detector(mongo_db, media_store)
+    if detector:
+        await detector.publish_models()
+        await detector.use_deployed_model()
+        logger.info(
+            "Audio detector: %s %s is deployed", MODEL_NAME, detector.model.version
+        )
     simulator = Simulator(
         queue,
         run_id=args.run_id,
@@ -153,6 +159,7 @@ async def main() -> None:
         traffic=True,
         # Vehicles only upload sound clips when something will analyse them.
         media_store=media_store if detector else None,
+        calm=args.calm,
     )
 
     stopping = asyncio.Event()

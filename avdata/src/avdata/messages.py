@@ -59,6 +59,18 @@ class EventData(BaseModel):
     severity: Literal["low", "medium", "high"] = "low"
 
 
+SCENARIO_MAX_LENGTH = 80
+
+
+def scenario_name(data: dict) -> str | None:
+    """The scenario an event says it belongs to, such as "Emergency vehicle
+    approaching". None when the event names none."""
+    raw = data.get("scenario")
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    return raw.strip()[:SCENARIO_MAX_LENGTH]
+
+
 class CommandAck(BaseModel):
     """The data of a cmd-ack message: the vehicle's answer to a command."""
 

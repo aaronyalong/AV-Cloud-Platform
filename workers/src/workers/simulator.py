@@ -151,6 +151,7 @@ class Simulator:
         replay_after_s: float = 15.0,
         traffic: bool = False,
         media_store: MediaStore | None = None,
+        calm: bool = False,
     ) -> None:
         self.queue = queue
         self.run_id = run_id
@@ -158,6 +159,11 @@ class Simulator:
         self.stop_after_s = stop_after_s
         self.replay_after_s = replay_after_s
         self.vehicles = build_fleet(traffic)
+        # A calm fleet only drives: no scripted collisions and no sound clips,
+        # so the only alerts are the ones an outside scenario raises.
+        if calm:
+            for vehicle in self.vehicles:
+                vehicle.collides = False
         # With a media store (S3, or its local stand-in), vehicles upload sound clips.
         self.media_store = media_store
         self._uploaded: set[str] = set()

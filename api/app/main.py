@@ -26,6 +26,7 @@ from app.routes import (
     health,
     ingest,
     media,
+    models,
     statistics,
     system,
     vehicles,
@@ -75,6 +76,7 @@ app.include_router(media.router)
 app.include_router(devices.router)
 app.include_router(statistics.router)
 app.include_router(system.router)
+app.include_router(models.router)
 
 
 @app.middleware("http")
@@ -105,6 +107,12 @@ async def statistics_page() -> FileResponse:
 @app.get("/system-health", include_in_schema=False)
 async def system_health_page() -> FileResponse:
     return FileResponse(Path(__file__).parent / "static" / "system-health.html")
+
+
+@app.get("/models", include_in_schema=False)
+async def models_page() -> FileResponse:
+    """Model deployment: versions, accuracy, the deployed one, and detections."""
+    return FileResponse(Path(__file__).parent / "static" / "models.html")
 
 
 @app.get("/devices", include_in_schema=False)
