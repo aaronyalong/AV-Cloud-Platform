@@ -23,7 +23,7 @@ from workers.agent import (
     HttpTransport,
     VehicleClient,
 )
-from workers.audio import load_model
+from workers.audio import available_versions, load_model
 from workers.detection import ALERT_FOR_SOUND, MIN_CONFIDENCE
 
 
@@ -40,17 +40,20 @@ def test_agent_needs_only_the_standard_library():
 
 
 def test_every_scenario_expects_the_alert_the_platform_would_raise():
-    model = load_model()
+    def alert_from(version: str, clip: bytes) -> str | None:
+        label, confidence = load_model(version).classify(clip)
+        heard = ALERT_FOR_SOUND.get(label)
+        return heard[0] if heard and confidence >= MIN_CONFIDENCE else None
+
     for scenario in SCENARIOS.values():
         if scenario.event is not None:
             assert ALERT_FOR_EVENT[scenario.event] == scenario.expect, scenario.name
         elif scenario.clip is not None:
-            label, confidence = model.classify(
-                (CLIPS_DIR / f"{scenario.clip}.wav").read_bytes()
-            )
-            heard = ALERT_FOR_SOUND.get(label)
-            assert (heard[0] if heard else None) == scenario.expect, scenario.name
-            assert heard is None or confidence >= MIN_CONFIDENCE, scenario.name
+            clip = (CLIPS_DIR / f"{scenario.clip}.wav").read_bytes()
+            for version in available_versions():
+                taught = scenario.needs_model is None or version >= scenario.needs_model
+                expected = scenario.expect if taught else None
+                assert alert_from(version, clip) == expected, (scenario.name, version)
         if scenario.expect is not None:
             resolve_alert_type(scenario.expect)  # a type the alert pages know
 

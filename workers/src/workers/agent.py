@@ -203,6 +203,9 @@ class Scenario:
     description: str | None = None  # the alert's text; {speed} is filled in
     speed_after_kmh: float | None = None  # the speed the vehicle drops to
     expect: str | None = None  # the alert type to look for, or None for no alert
+    # The oldest audio model version that was taught this sound. With an
+    # older version deployed, the scenario raises no alert.
+    needs_model: str | None = None
 
 
 SCENARIOS: dict[str, Scenario] = {
@@ -259,6 +262,26 @@ SCENARIOS: dict[str, Scenario] = {
             "pedestrian.",
             speed_after_kmh=8.0,
             expect="Harsh Braking",
+        ),
+        Scenario(
+            name="child-left-behind",
+            title="Child left in a parked vehicle",
+            story="The vehicle is parked and locked. Its microphone records a "
+            "baby crying.",
+            cruise_kmh=0.0,
+            clip="crying_baby-1",
+            expect="Passenger Sound Detected",
+            needs_model="2.0",
+        ),
+        Scenario(
+            name="pet-left-behind",
+            title="Pet left in a parked vehicle",
+            story="The vehicle is parked and locked. Its microphone records a "
+            "dog barking.",
+            cruise_kmh=0.0,
+            clip="dog-1",
+            expect="Animal Sound Detected",
+            needs_model="2.0",
         ),
         Scenario(
             name="normal",
@@ -486,6 +509,8 @@ def describe_scenarios() -> str:
         outcome = (
             f"raises {scenario.expect!r}" if scenario.expect else "raises no alert"
         )
+        if scenario.needs_model:
+            outcome += f" once audio model {scenario.needs_model} is deployed"
         lines.append(f"{scenario.name}: {scenario.title}; {outcome}")
         lines.append(f"    {scenario.story}")
     return "\n".join(lines)
@@ -510,6 +535,11 @@ def main() -> None:
     say(scenario.story)
     if scenario.expect:
         say(f"Expect this alert in about {args.lead:.0f} s: {scenario.expect}.")
+        if scenario.needs_model:
+            say(
+                f"Audio model {scenario.needs_model} or later must be deployed: "
+                "earlier versions were not taught this sound."
+            )
         say("A vehicle keeps one open alert of each type, so resolve an earlier one.")
     else:
         say("Expect no alert.")

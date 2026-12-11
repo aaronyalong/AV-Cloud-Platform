@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from avdata import mongo as avmongo
 from avdata.media import MediaStore, open_media_store
+from workers.audio import MODEL_NAME
 from workers.detection import AudioDetector
 from workers.devices import SensorAgent
 from workers.downlink import CommandDownlink
@@ -89,14 +90,6 @@ def start_detector(mongo_db, media_store: MediaStore) -> AudioDetector | None:
     except (OSError, ValueError, KeyError) as error:
         logger.warning("Audio detector not started: %s", error)
         return None
-    metrics = detector.model.metrics
-    logger.info(
-        "Audio detector: model %s, %.1f%% accurate on %d held-out %s clips",
-        detector.model.version,
-        100 * metrics["test_accuracy"],
-        metrics["test_clips"],
-        metrics["dataset"],
-    )
     return detector
 
 
@@ -143,6 +136,12 @@ async def main() -> None:
         "Amazon SNS" if topic_arn else "log only",
     )
     detector = start_detector(mongo_db, media_store)
+    if detector:
+        await detector.publish_models()
+        await detector.use_deployed_model()
+        logger.info(
+            "Audio detector: %s %s is deployed", MODEL_NAME, detector.model.version
+        )
     simulator = Simulator(
         queue,
         run_id=args.run_id,

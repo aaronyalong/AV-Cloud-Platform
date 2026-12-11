@@ -272,6 +272,29 @@ class TenantDocuments:
         )
         return result.modified_count == 1
 
+    async def detections(
+        self, event_type: str, since: datetime, limit: int = 500
+    ) -> list[dict]:
+        """Events of this type that a detector has analysed, newest first."""
+        query = {
+            "tenant_id": self.tenant_id,
+            "type": event_type,
+            "ts": {"$gte": since},
+            "detection": {"$exists": True},
+        }
+        cursor = self._db[EVENTS].find(self._scoped(query)).sort("ts", -1).limit(limit)
+        return [_format_event(doc) async for doc in cursor]
+
+    async def existing_alert_ids(self, alert_ids: list[str]) -> set[str]:
+        """Which of these ids belong to an alert of this tenant."""
+        if not alert_ids:
+            return set()
+        cursor = self._db[ALERTS].find(
+            {"tenant_id": self.tenant_id, "alert_id": {"$in": alert_ids}},
+            {"alert_id": 1},
+        )
+        return {doc["alert_id"] async for doc in cursor}
+
     async def create_alert(
         self,
         *,

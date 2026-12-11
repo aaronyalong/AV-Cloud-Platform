@@ -83,7 +83,9 @@ def run_audio_model(mongo_url, media_dir) -> None:
         mongo = avmongo.connect(mongo_url)
         try:
             store = LocalMediaStore(media_dir, b"test-key")
-            await AudioDetector(mongo["av_test"], store, ["t-acme"]).poll_once()
+            detector = AudioDetector(mongo["av_test"], store, ["t-acme"])
+            await detector.publish_models()
+            await detector.poll_once()
         finally:
             await mongo.close()
 
@@ -223,3 +225,31 @@ def test_normal_driving_raises_no_alert_and_slow_down_is_obeyed(
         "/api/v1/telemetry", headers=ACME, params={"vehicle_id": VEHICLE}
     ).json()
     assert newest["points"][-1]["speed_kmh"] == 15.0
+
+
+def test_child_left_behind_scenario_raises_an_alert_once_model_2_is_deployed(
+    api, mongo_url, tmp_path
+):
+    """The same scenario, before and after the newer audio model is deployed."""
+    deployments = "/api/v1/models/audio-hazard/deployments"
+    play(api, "child-left-behind", "run-child-1")
+    run_audio_model(mongo_url, tmp_path)  # 1.0 was never taught this sound
+    assert alerts_for_run(api, "run-child-1") == []
+
+    assert (
+        api.post(deployments, headers=ACME, json={"version": "2.0"}).status_code == 201
+    )
+    play(api, "child-left-behind", "run-child-2")
+    run_audio_model(mongo_url, tmp_path)
+    (alert,) = alerts_for_run(api, "run-child-2")
+    assert (alert["alert_type"], alert["severity"]) == (
+        "Passenger Sound Detected",
+        "high",
+    )
+    assert alert["scenario"] == "Child left in a parked vehicle"
+    assert alert["model_version"] == "audio-hazard 2.0"
+    assert "heard a baby crying" in alert["description"]
+
+    assert (
+        api.post(deployments, headers=ACME, json={"version": "1.0"}).status_code == 201
+    )

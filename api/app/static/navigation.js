@@ -8,6 +8,7 @@
     "/devices",
     "/statistics",
     "/system-health",
+    "/models",
   ]);
   const nav =
     document.querySelector('nav[aria-label="Primary"]') ||
@@ -20,6 +21,7 @@
     ["/alert-simulator", "Alert Simulator"],
     ["/statistics", "Statistics"],
     ["/system-health", "System Health"],
+    ["/models", "Model Deployment"],
   ]) {
     if (
       !nav ||

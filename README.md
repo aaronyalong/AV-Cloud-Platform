@@ -16,6 +16,7 @@ Simulated vehicles send telemetry, heartbeats, and events. The platform stores t
 | IoT Device Manager | `/devices` | `devices.py` in `api/app/routes/`, `avdata/src/avdata/`, and `workers/src/workers/` |
 | Alert tracking | `/alerts`, `/alert-simulator` | `api/app/routes/alerts.py`, `avdata/src/avdata/alerts.py` |
 | System dashboard | `/dashboard`, `/statistics`, `/system-health` | `api/app/routes/dashboard.py`, `statistics.py`, `system.py`; HTML pages share the team API and databases. |
+| Model deployment | `/models` | `api/app/routes/models.py`, `avdata/src/avdata/models.py`, `workers/src/workers/detection.py`, `audio.py` |
 
 The integrated team application is started from the repository root with `make demo`. See [TEAM_HANDOFF.md](TEAM_HANDOFF.md) for the component contracts, verification, deployment update, and remaining work. The original `smartfleet-dashboard/` component is preserved as a reference; it is not required by the shared application.
 
@@ -69,6 +70,7 @@ Things to try:
 | Live status and telemetry | On the **Vehicles** page, click a vehicle row. The page refreshes every 2 seconds. |
 | Alert to resolution | Open **Alert Management** and select a collision alert. Click **Send pull-over**: the command shows **Sent**, then **Acked**. Then click **Resolve**. |
 | A scripted scenario | `uv run python -m workers.agent --scenario emergency-vehicle` in a second terminal. `carla-01` comes online, and 8 seconds later its alert appears with the scenario's name, a description, and the sound clip. See [Rehearse without CARLA](#rehearse-without-carla). |
+| Deploy a model | Open **Model Deployment**. Run `uv run python -m workers.agent --scenario child-left-behind`: version 1.0 raises no alert. Click **Deploy 2.0** and run it again: a Passenger Sound alert appears. **Roll back to 1.0** undoes it. See [Model deployment](#model-deployment). |
 | Manual alert | Open **Alert Simulator**, pick a vehicle and alert type, and click **Generate Alert**. |
 | Sensors | Open **IoT Device Manager**, select a vehicle and a sensor, change a setting, and run diagnostics. |
 | Tenant isolation | Switch the tenant picker to `t-beta`: only Beta Mobility's two vehicles are visible. |
@@ -132,7 +134,7 @@ The vehicle `carla-01` in tenant `t-acme` is registered for an outside agent, su
 There are two ways for a scenario to become an alert.
 
 - **The vehicle says what happened.** An event of one of these types raises its alert at once: `collision`, `harsh_braking`, `glass_break`, `vehicle_alarm`, `emergency_audio`, `passenger_sound`, `animal_sound`.
-- **The vehicle uploads a sound and the audio model decides.** Upload a WAV clip, then send an event of type `audio_clip` with `"evidence": {"audio": "<key>"}`. The model analyses it within a second or two and raises an alert if it hears a siren, a car horn, or breaking glass (see [Audio detection](#audio-detection)).
+- **The vehicle uploads a sound and the audio model decides.** Upload a WAV clip, then send an event of type `audio_clip` with `"evidence": {"audio": "<key>"}`. The deployed model analyses it within a second or two and raises an alert if it hears a hazard sound it was taught (see [Audio detection](#audio-detection)).
 
 Optional event fields, all shown on the alert:
 
@@ -162,6 +164,8 @@ uv run python -m workers.agent --scenario collision --url http://<address>:8000
 | `break-in` | A clip of breaking glass, while parked | Glass Break-in Detected (high) |
 | `horn` | A clip of a car horn | Vehicle Alarm Triggered (medium) |
 | `harsh-braking` | A `harsh_braking` event, braking from 45 to 8 km/h | Harsh Braking (medium) |
+| `child-left-behind` | A clip of a baby crying, while parked | Passenger Sound Detected (high), once model 2.0 is deployed |
+| `pet-left-behind` | A clip of a dog barking, while parked | Animal Sound Detected (medium), once model 2.0 is deployed |
 | `normal` | A clip of ordinary road noise | None |
 
 The scenario happens 8 seconds in (`--lead`), and the vehicle keeps driving and answering commands for 2 minutes (`--duration`). Send it a pull-over from the alert and it stops and acknowledges. The motion and the clips are scripted, and the clips are dataset recordings: this checks the platform, it does not simulate driving.
@@ -186,22 +190,43 @@ SQS delivers a message at least once and in no fixed order. That changes nothing
 
 ## Audio detection
 
-Each demo vehicle uploads a 5-second sound clip every 40 seconds. The vehicle doesn't say what is in the clip. The audio detector, a worker that runs with the pipeline, classifies it and raises an alert for a hazard sound, with the model's confidence and the clip attached as playable evidence.
+Each demo vehicle uploads a 5-second sound clip every 40 seconds. The vehicle doesn't say what is in the clip. The audio detector, a worker that runs with the pipeline, classifies it with the deployed model and raises an alert for a hazard sound, with the model's confidence and the clip attached as playable evidence.
 
-| The model hears | Alert raised | Severity |
-|---|---|---|
-| A siren | Emergency Audio Detected | High |
-| Breaking glass | Glass Break-in Detected | High |
-| A car horn | Vehicle Alarm Triggered | Medium |
-| Background (engine, rain, wind and similar) | None | – |
+| The model hears | Alert raised | Severity | Taught to |
+|---|---|---|---|
+| A siren | Emergency Audio Detected | High | 1.0 and 2.0 |
+| Breaking glass | Glass Break-in Detected | High | 1.0 and 2.0 |
+| A car horn | Vehicle Alarm Triggered | Medium | 1.0 and 2.0 |
+| A baby crying | Passenger Sound Detected | High | 2.0 |
+| A dog barking | Animal Sound Detected | Medium | 2.0 |
+| Background (engine, rain, wind and similar) | None | – | 1.0 and 2.0 |
 
-- **Model:** logistic regression over 120 features per clip (the level, variation, and rate of change of 40 mel frequency bands). It runs with `numpy` only. The code is in `workers/src/workers/audio.py` and the worker in `workers/src/workers/detection.py`.
-- **Data:** 440 clips from [ESC-50](https://github.com/karolpiczak/ESC-50): 40 each of sirens, car horns and breaking glass, and 320 background clips.
-- **Accuracy:** 96.6% on the 88 clips held out from training, and 92.5% averaged over five train/test splits. The figures are stored with the model in `audio_model.json`.
-- **Retrain:** `uv run python scripts/train_audio_model.py`. It downloads the clips once into `data/` (about 190 MB, not committed).
-- **Limits:** a small dataset, three hazard sounds, and 5-second clips. A clip below 60% confidence raises no alert.
+- **Model:** `audio-hazard`, a logistic regression over 120 features per clip (the level, variation, and rate of change of 40 mel frequency bands). It runs with `numpy` only. The code is in `workers/src/workers/audio.py` and the worker in `workers/src/workers/detection.py`.
+- **Versions:** each trained version is one file in `workers/src/workers/audio_models/`, holding its weights and how it was measured.
 
-The nine demo clips in `workers/src/workers/audio_clips/` come from the held-out part of ESC-50 (K. J. Piczak, *ESC: Dataset for Environmental Sound Classification*, ACM Multimedia 2015), which is licensed CC BY-NC.
+  | Version | Hazard sounds | Clips | Accuracy on held-out clips | Across five train/test splits |
+  |---|---|---|---|---|
+  | 1.0 | 3 | 440 | 96.6% of 88 | 92.5% |
+  | 2.0 | 5 | 520 | 92.3% of 104 | 89.8% |
+
+  Version 2.0 hears two more sounds and is a little less accurate overall. Its weakest result is a dog barking: it catches 62.5% of the held-out clips, and is right every time it names one.
+- **Data:** [ESC-50](https://github.com/karolpiczak/ESC-50): 40 clips of each hazard sound and 320 background clips.
+- **Retrain:** `uv run python scripts/train_audio_model.py --version 2.0`. It downloads the clips once into `data/` (about 220 MB, not committed) and saves the model file. It does not deploy it.
+- **Limits:** a small dataset and 5-second clips. A clip below 60% confidence raises no alert.
+
+The 13 demo clips in `workers/src/workers/audio_clips/` come from the held-out part of ESC-50 (K. J. Piczak, *ESC: Dataset for Environmental Sound Classification*, ACM Multimedia 2015), which is licensed CC BY-NC. Each is a clip that every version taught its sound names correctly. The four clips of a baby and a dog were also chosen so that version 1.0 raises no alert for them. Version 1.0 was never taught those sounds, and it would raise a false alert for 7 of the 16 held-out clips of them.
+
+## Model deployment
+
+The **Model Deployment** page (`/models`) shows the versions of the audio model, how each was measured, which one is deployed, and what the model has been hearing.
+
+- **Registry:** when the pipeline starts, the detection worker registers every version it has a file for, with its sounds and measurements. On a fresh installation it deploys 1.0.
+- **Deploy and roll back:** deploying a version adds a record to the deployment history, with who did it and why. The newest record is the version in use. Rolling back is deploying the earlier version, so the history is never rewritten.
+- **Taking effect:** the detection worker reads the deployed version before each poll, once a second, so a change applies from the next clip. Each detection and each alert records the version that made it.
+- **Scope:** one deployment serves every tenant. The versions and the history are shared; the detections and clips on the page are the selected tenant's own.
+- **Who:** AI engineers and platform admins deploy. Tenant admins and fleet operators can open the page.
+
+To see a deployment change an outcome, play the `child-left-behind` scenario with 1.0 deployed, deploy 2.0, and play it again. The page then lists the same clip twice: once heard by 1.0 with no alert, once named by 2.0 with an alert.
 
 ## Sign-in and roles
 
@@ -209,11 +234,11 @@ Open **Sign in** in the navigation (or `/login`) and pick a demo user. The page 
 
 | Role | Can do |
 |---|---|
-| Platform admin | View everything, open any tenant, see system health. Cannot act on alerts. |
-| Tenant admin | Everything within one tenant, including system health |
-| Fleet operator | Respond to alerts, command vehicles, manage sensors, create test alerts, export statistics |
+| Platform admin | View everything, open any tenant, see system health, deploy models. Cannot act on alerts. |
+| Tenant admin | Everything within one tenant, including system health. Can view models. |
+| Fleet operator | Respond to alerts, command vehicles, manage sensors, create test alerts, export statistics, view models |
 | Support staff | Respond to alerts and view statistics |
-| AI engineer | View, create test alerts, export statistics |
+| AI engineer | View, create test alerts, export statistics, deploy models |
 | Vehicle owner | View only, and only the vehicles they own. The demo owner owns `veh-07`. |
 
 Signed out, every page works as before with the tenant picker. To make sign-in mandatory, set `AUTH_REQUIRED=true` in `.env`; a signed-out visit then goes to the sign-in page. The rules are in one table in `api/app/auth.py`. An external vehicle agent signs in as `edge-agent@example.com` through `POST /api/v1/auth/login`. That account may only send vehicle data, upload clips, and read and answer its vehicle's commands.
@@ -229,6 +254,9 @@ All routes need a sign-in token or an `X-Tenant-Id` header (see [Sign-in and rol
 | GET | `/api/v1/stats/alerts` | Alert totals, timeline, heatmap, false-alarm rate, and recorded response measurements (`from`, `to`, `bucket`, `group_by`) |
 | GET | `/api/v1/stats/alerts.csv` | Stream all matching authorized alert rows as CSV |
 | GET | `/api/v1/system/health` | Database probes, tenant inventory, and recent process-local API measurements |
+| GET | `/api/v1/models` | Each model's versions with their measurements, the deployed version, and the deployment history |
+| POST | `/api/v1/models/{model}/deployments` | Deploy a version, or roll back to one: `{version, note?}`. 409 if it is already deployed. |
+| GET | `/api/v1/models/detections` | What the audio model heard in the tenant's clips, with totals for each version |
 | GET | `/api/v1/vehicles` | Vehicles with connectivity status and open alert count |
 | GET | `/api/v1/telemetry` | A vehicle's telemetry |
 | GET | `/api/v1/events` | A vehicle's events |
@@ -270,7 +298,8 @@ Things to know:
 
 - **Real sign-in:** the demo users have no passwords, and signed-out callers can still name any tenant in a header unless `AUTH_REQUIRED` is set. Pages don't yet hide the buttons a role can't use (the API refuses them).
 - **CARLA:** the eight fleet vehicles are simulated in Python. `carla-01` is registered for a CARLA bridge (see [Connect CARLA or another vehicle agent](#connect-carla-or-another-vehicle-agent)), but the bridge itself is not in this repo. The stand-in agent here scripts the vehicle's motion and plays dataset recordings.
-- **Audio from the simulation:** the audio model is real, but the clips vehicles upload are dataset recordings, not sound captured in CARLA. The model is small and knows three hazard sounds.
+- **Audio from the simulation:** the audio model is real, but the clips vehicles upload are dataset recordings, not sound captured in CARLA. The model is small and knows five hazard sounds at most.
 - **Managed AWS services:** S3, SQS, and SNS can be switched on (see [AWS services](#aws-services)). IoT Core, Cognito, and DocumentDB are still replaced by the local stand-ins above.
-- **More of the dashboard design:** model registry/deployment, authenticated roles, preferences, asynchronous exports, and rollup caching remain future integration work. Statistics and service health now use the shared platform directly.
+- **More of model deployment:** a version is a file shipped with the code, so adding one means a new release. There is no upload of a model file, no gradual rollout, and one deployment serves every tenant.
+- **More of the dashboard design:** authenticated roles, preferences, asynchronous exports, and rollup caching remain future integration work. Statistics and service health now use the shared platform directly.
 - **Measurement scope:** first API delivery is recorded when an alert enters the dashboard feed; it is not browser display latency. Health metrics cover recent requests in one API process and reset on restart.

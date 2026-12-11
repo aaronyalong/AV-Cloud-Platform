@@ -4,6 +4,9 @@ A clip becomes 120 numbers: for each of 40 mel bands, its average level, how
 much that level varies, and how quickly it changes. A logistic-regression
 model, trained on the ESC-50 dataset by scripts/train_audio_model.py, turns
 those numbers into a probability for each class.
+
+Each trained version is one file in audio_models/. Which one the detector
+uses is a deployment decision, recorded in the model registry.
 """
 
 import io
@@ -23,9 +26,11 @@ MEL_BANDS = 40
 SILENCE_DB = 60.0
 
 BACKGROUND = "background"
-CLASSES = (BACKGROUND, "siren", "car_horn", "glass_breaking")
 
-MODEL_PATH = Path(__file__).parent / "audio_model.json"
+MODEL_NAME = "audio-hazard"
+MODELS_DIR = Path(__file__).parent / "audio_models"
+# The version a fresh installation deploys first.
+DEFAULT_VERSION = "1.0"
 CLIPS_DIR = Path(__file__).parent / "audio_clips"
 
 
@@ -120,6 +125,7 @@ class AudioModel:
     weights: np.ndarray  # classes x features
     bias: np.ndarray
     metrics: dict
+    description: str = ""
 
     def probabilities(self, features: np.ndarray) -> np.ndarray:
         scores = self.weights @ ((features - self.mean) / self.scale) + self.bias
@@ -137,6 +143,7 @@ class AudioModel:
         return json.dumps(
             {
                 "version": self.version,
+                "description": self.description,
                 "classes": list(self.classes),
                 "metrics": self.metrics,
                 "mean": np.round(self.mean, 5).tolist(),
@@ -148,8 +155,20 @@ class AudioModel:
         )
 
 
-def load_model(path: Path = MODEL_PATH) -> AudioModel:
-    stored = json.loads(path.read_text())
+def model_path(version: str) -> Path:
+    return MODELS_DIR / f"{MODEL_NAME}-{version}.json"
+
+
+def available_versions() -> list[str]:
+    """The versions this installation has a model file for, oldest first."""
+    prefix = f"{MODEL_NAME}-"
+    versions = [path.stem.removeprefix(prefix) for path in MODELS_DIR.glob("*.json")]
+    return sorted(versions, key=lambda v: [int(part) for part in v.split(".")])
+
+
+@cache
+def load_model(version: str = DEFAULT_VERSION) -> AudioModel:
+    stored = json.loads(model_path(version).read_text())
     return AudioModel(
         version=stored["version"],
         classes=tuple(stored["classes"]),
@@ -158,4 +177,5 @@ def load_model(path: Path = MODEL_PATH) -> AudioModel:
         weights=np.array(stored["weights"], dtype=np.float32),
         bias=np.array(stored["bias"], dtype=np.float32),
         metrics=stored["metrics"],
+        description=stored.get("description", ""),
     )

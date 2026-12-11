@@ -13,6 +13,7 @@
     "/alert-simulator",
     "/statistics",
     "/system-health",
+    "/models",
   ];
 
   function readSession() {

@@ -1,0 +1,525 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Model Deployment · AV Cloud Platform</title>
+    <link rel="stylesheet" href="/assets/report.css" />
+    <style>
+      .badge {
+        display: inline-block;
+        font-size: 12px;
+        font-weight: 650;
+        padding: 2px 9px;
+        border-radius: 20px;
+        border: 1px solid var(--line);
+        color: var(--muted);
+        margin-left: 8px;
+        vertical-align: middle;
+      }
+      .badge.live {
+        background: #14803d1f;
+        border-color: #14803d66;
+        color: #14803d;
+      }
+      .badge.alert {
+        background: #bd34341a;
+        border-color: #bd343466;
+        color: #bd3434;
+      }
+      .version {
+        font-size: 18px;
+        font-weight: 650;
+      }
+      td small {
+        display: block;
+      }
+      .note-row {
+        display: flex;
+        gap: 12px;
+        align-items: center;
+        flex-wrap: wrap;
+        margin-bottom: 12px;
+      }
+      .note-row input {
+        font: inherit;
+        padding: 8px 10px;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        background: var(--panel);
+        color: var(--ink);
+        width: 420px;
+        max-width: 100%;
+      }
+      .note-row label {
+        flex-wrap: wrap;
+      }
+      button.primary {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: white;
+      }
+      #player-row {
+        display: flex;
+        gap: 14px;
+        align-items: center;
+        flex-wrap: wrap;
+        margin-bottom: 12px;
+      }
+      #player {
+        height: 36px;
+        width: min(420px, 100%);
+      }
+      #message {
+        border-left: 4px solid #14803d;
+        background: #14803d14;
+        padding: 12px 14px;
+        margin: 16px 0;
+      }
+      @media (prefers-color-scheme: dark) {
+        .badge.live {
+          color: #6fd698;
+        }
+        .badge.alert {
+          color: #ff8f8f;
+        }
+      }
+    </style>
+    <script src="/assets/auth.js"></script>
+    <script src="/assets/navigation.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <b>AV Cloud Platform</b>
+      <nav aria-label="Primary">
+        <a href="/dashboard">Dashboard</a><a href="/">Vehicles</a
+        ><a href="/alerts">Alert Management</a
+        ><a href="/devices">IoT Device Manager</a>
+      </nav>
+    </header>
+    <main>
+      <h1>Model deployment</h1>
+      <p class="muted">
+        The audio model that turns the sound clips vehicles upload into alerts:
+        its trained versions, how each was measured, and which one is in use.
+        A deployment serves every tenant and takes effect within a second.
+      </p>
+      <div class="toolbar">
+        <label
+          >Tenant
+          <select id="tenant">
+            <option value="t-acme">Acme Logistics</option>
+            <option value="t-beta">Beta Mobility</option>
+          </select></label
+        ><span id="updated" role="status">Loading…</span>
+      </div>
+      <div id="error" role="alert" hidden></div>
+      <div id="message" role="status" hidden></div>
+
+      <div class="cards">
+        <div class="card">
+          <span>Deployed version</span><strong id="c-version">–</strong
+          ><span id="c-since"></span>
+        </div>
+        <div class="card">
+          <span>Clips analysed, last 24 h</span><strong id="c-clips">–</strong
+          ><span>this tenant</span>
+        </div>
+        <div class="card">
+          <span>Hazard sounds heard</span><strong id="c-hazards">–</strong
+          ><span>siren, horn, glass and others</span>
+        </div>
+        <div class="card">
+          <span>Alerts raised from sound</span><strong id="c-alerts">–</strong
+          ><span>above the confidence cutoff</span>
+        </div>
+      </div>
+
+      <div class="grid">
+        <section class="wide">
+          <h2>Versions</h2>
+          <div class="note-row" id="deploy-controls">
+            <label
+              >Reason
+              <input
+                id="note"
+                maxlength="300"
+                placeholder="Optional, kept in the deployment history"
+            /></label>
+            <span class="muted" id="deploy-hint"></span>
+          </div>
+          <div class="scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Version</th>
+                  <th>Sounds that raise an alert</th>
+                  <th>Trained on</th>
+                  <th>Accuracy on held-out clips</th>
+                  <th>Across five splits</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="versions"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section>
+          <h2>Accuracy by sound</h2>
+          <div class="scroll">
+            <table>
+              <caption>
+                Precision: of the clips the model called this sound, how many
+                were. Recall: of the clips of this sound, how many it caught.
+                Measured on clips held out from training.
+              </caption>
+              <thead id="sounds-head"></thead>
+              <tbody id="sounds"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section>
+          <h2>Deployment history</h2>
+          <div class="scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>When</th>
+                  <th>Change</th>
+                  <th>By</th>
+                  <th>Reason</th>
+                </tr>
+              </thead>
+              <tbody id="history"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="wide">
+          <h2>What the model heard</h2>
+          <div id="player-row">
+            <audio id="player" controls preload="none"></audio>
+            <span class="muted" id="playing">Choose Play on a row to hear its clip.</span>
+          </div>
+          <div class="scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>Vehicle</th>
+                  <th>Scenario</th>
+                  <th>Heard</th>
+                  <th>Confidence</th>
+                  <th>Model</th>
+                  <th>Outcome</th>
+                  <th>Clip</th>
+                </tr>
+              </thead>
+              <tbody id="recent"></tbody>
+            </table>
+          </div>
+          <h2 style="margin-top: 22px">Totals by version, last 24 h</h2>
+          <div class="scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Model version</th>
+                  <th>Clips analysed</th>
+                  <th>Hazard sounds heard</th>
+                  <th>Alerts raised</th>
+                </tr>
+              </thead>
+              <tbody id="totals"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+      <footer>
+        Refreshes every 2 seconds while visible. The model and its versions are
+        shared by every tenant; the detections are this tenant's own. A hazard
+        sound below the confidence cutoff, or one whose alert is already open
+        for the vehicle, raises no new alert.
+      </footer>
+    </main>
+    <script>
+      const $ = (id) => document.getElementById(id),
+        params = new URLSearchParams(location.search);
+      if ([...$("tenant").options].some((o) => o.value === params.get("tenant")))
+        $("tenant").value = params.get("tenant");
+
+      const SOUNDS = {
+        background: "Background",
+        siren: "Siren",
+        car_horn: "Car horn",
+        glass_breaking: "Breaking glass",
+        crying_baby: "Baby crying",
+        dog: "Dog barking",
+      };
+      const sound = (label) => SOUNDS[label] ?? (label ?? "–").replaceAll("_", " ");
+      const percent = (value) => (value == null ? "–" : `${(100 * value).toFixed(1)}%`);
+      const headers = () => ({ "X-Tenant-Id": $("tenant").value });
+      let epoch = 0,
+        busy = false;
+
+      function el(tag, props = {}, ...children) {
+        const node = Object.assign(document.createElement(tag), props);
+        node.append(...children);
+        return node;
+      }
+      function emptyRow(columns, text) {
+        return el("tr", {}, el("td", { colSpan: columns, className: "muted" }, text));
+      }
+      async function api(path, options = {}) {
+        const response = await fetch(path, {
+          cache: "no-store",
+          ...options,
+          headers: { ...headers(), ...(options.headers ?? {}) },
+        });
+        const body = await response.json().catch(() => null);
+        if (!response.ok) throw Error(body?.detail ?? `Request failed (${response.status})`);
+        return body;
+      }
+      const versionNumber = (version) => version.split(".").map(Number);
+      function isOlder(a, b) {
+        const [x, y] = [versionNumber(a), versionNumber(b)];
+        for (let i = 0; i < Math.max(x.length, y.length); i++) {
+          if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) < (y[i] ?? 0);
+        }
+        return false;
+      }
+
+      function renderModel(model, canDeploy) {
+        const deployed = model.deployed;
+        $("c-version").textContent = deployed ? `${model.model} ${deployed.version}` : "None";
+        $("c-since").textContent = deployed
+          ? `since ${new Date(deployed.deployed_at).toLocaleString()}`
+          : "the detection worker has not started";
+        $("deploy-controls").hidden = !canDeploy;
+        $("deploy-hint").textContent = "Deploying switches every tenant to that version.";
+
+        $("versions").replaceChildren(
+          ...model.versions.map((version) => {
+            const name = el("td", {}, el("span", { className: "version" }, version.version));
+            if (version.deployed) name.append(el("span", { className: "badge live" }, "Deployed"));
+            name.append(el("small", {}, version.description));
+
+            const action = el("td");
+            if (!version.deployed && canDeploy) {
+              const rollback = deployed && isOlder(version.version, deployed.version);
+              const button = el(
+                "button",
+                { type: "button", className: rollback ? "" : "primary", disabled: busy },
+                rollback ? `Roll back to ${version.version}` : `Deploy ${version.version}`,
+              );
+              button.addEventListener("click", () => deploy(model.model, version.version, rollback));
+              action.append(button);
+            }
+            return el(
+              "tr",
+              {},
+              name,
+              el("td", {}, version.hazards.map((h) => sound(h.sound)).join(", ")),
+              el(
+                "td",
+                {},
+                `${version.metrics.training_clips} clips`,
+                el("small", {}, version.metrics.dataset),
+              ),
+              el(
+                "td",
+                {},
+                percent(version.metrics.test_accuracy),
+                el("small", {}, `${version.metrics.test_clips} clips`),
+              ),
+              el("td", {}, percent(version.metrics.cross_validation_accuracy)),
+              action,
+            );
+          }),
+        );
+
+        // One row per sound, one pair of columns per version.
+        const labels = [...new Set(model.versions.flatMap((v) => v.classes))];
+        const alertFor = new Map(
+          model.versions.flatMap((v) => v.hazards.map((h) => [h.sound, h])),
+        );
+        $("sounds-head").replaceChildren(
+          el(
+            "tr",
+            {},
+            el("th", {}, "Sound"),
+            el("th", {}, "Alert it raises"),
+            ...model.versions.flatMap((v) => [
+              el("th", {}, `${v.version} precision`),
+              el("th", {}, `${v.version} recall`),
+            ]),
+          ),
+        );
+        $("sounds").replaceChildren(
+          ...labels.map((label) => {
+            const hazard = alertFor.get(label);
+            return el(
+              "tr",
+              {},
+              el("td", {}, sound(label)),
+              el("td", {}, hazard ? `${hazard.alert_type} (${hazard.severity})` : "None"),
+              ...model.versions.flatMap((v) =>
+                v.classes.includes(label)
+                  ? [
+                      el("td", {}, percent(v.metrics.precision[label])),
+                      el("td", {}, percent(v.metrics.recall[label])),
+                    ]
+                  : [el("td", { className: "muted", colSpan: 2 }, "Not taught")],
+              ),
+            );
+          }),
+        );
+
+        $("history").replaceChildren(
+          ...(model.deployments.length
+            ? model.deployments.map((d) =>
+                el(
+                  "tr",
+                  {},
+                  el("td", {}, new Date(d.deployed_at).toLocaleString()),
+                  el(
+                    "td",
+                    {},
+                    d.previous_version ? `${d.previous_version} → ${d.version}` : d.version,
+                  ),
+                  el("td", {}, d.deployed_by),
+                  el("td", {}, d.note ?? "–"),
+                ),
+              )
+            : [emptyRow(4, "No deployments yet.")]),
+        );
+      }
+
+      function renderDetections(data) {
+        const sum = (key) => data.by_version.reduce((total, row) => total + row[key], 0);
+        $("c-clips").textContent = sum("clips");
+        $("c-hazards").textContent = sum("hazards");
+        $("c-alerts").textContent = sum("alerts");
+        $("totals").replaceChildren(
+          ...(data.by_version.length
+            ? data.by_version.map((row) =>
+                el(
+                  "tr",
+                  {},
+                  el("td", {}, `audio-hazard ${row.version}`),
+                  el("td", {}, row.clips),
+                  el("td", {}, row.hazards),
+                  el("td", {}, row.alerts),
+                ),
+              )
+            : [emptyRow(4, "No clips analysed for this tenant in the last 24 hours.")]),
+        );
+        $("recent").replaceChildren(
+          ...(data.recent.length
+            ? data.recent.map((d) => {
+                const outcome = el("td");
+                if (d.alert_raised) outcome.append(el("span", { className: "badge alert", style: "margin-left:0" }, "Alert raised"));
+                else outcome.append(d.error ? "Could not analyse" : "No alert");
+                const clip = el("td");
+                if (d.audio) {
+                  const play = el("button", { type: "button" }, "Play");
+                  play.addEventListener("click", () => playClip(d));
+                  clip.append(play);
+                }
+                return el(
+                  "tr",
+                  {},
+                  el("td", {}, new Date(d.ts).toLocaleTimeString()),
+                  el("td", {}, d.vehicle_id),
+                  el("td", {}, d.scenario ?? "–"),
+                  el("td", {}, d.error ? "–" : sound(d.label)),
+                  el("td", {}, d.confidence == null ? "–" : `${Math.round(100 * d.confidence)}%`),
+                  el("td", {}, d.model_version ?? "–"),
+                  outcome,
+                  clip,
+                );
+              })
+            : [emptyRow(8, "No clips analysed for this tenant in the last 24 hours.")]),
+        );
+      }
+
+      async function playClip(detection) {
+        try {
+          const { url } = await api(
+            `/api/v1/media/download-url?key=${encodeURIComponent(detection.audio)}`,
+          );
+          $("player").src = url;
+          $("playing").textContent =
+            `${detection.vehicle_id} at ${new Date(detection.ts).toLocaleTimeString()}: ` +
+            `the model heard ${sound(detection.label).toLowerCase()}.`;
+          await $("player").play();
+        } catch (error) {
+          $("playing").textContent = `Clip unavailable: ${error.message}`;
+        }
+      }
+
+      async function deploy(model, version, rollback) {
+        const verb = rollback ? "Roll back to" : "Deploy";
+        if (!confirm(`${verb} ${model} ${version} for every tenant?`)) return;
+        busy = true;
+        $("error").hidden = true;
+        try {
+          await api(`/api/v1/models/${encodeURIComponent(model)}/deployments`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ version, note: $("note").value || null }),
+          });
+          $("note").value = "";
+          $("message").textContent =
+            `${model} ${version} is deployed. The detection worker uses it from its next clip.`;
+          $("message").hidden = false;
+        } catch (error) {
+          $("error").textContent = error.message;
+          $("error").hidden = false;
+        } finally {
+          busy = false;
+          refresh();
+        }
+      }
+
+      async function refresh() {
+        if (document.hidden) return;
+        const mine = ++epoch;
+        try {
+          const [registry, detections] = await Promise.all([
+            api("/api/v1/models"),
+            api("/api/v1/models/detections"),
+          ]);
+          if (mine !== epoch) return;
+          if (registry.models.length) renderModel(registry.models[0], registry.can_deploy);
+          else {
+            $("c-version").textContent = "None";
+            $("c-since").textContent = "the detection worker has not registered a model";
+            $("deploy-controls").hidden = true;
+            $("versions").replaceChildren(emptyRow(6, "No model versions are registered yet."));
+          }
+          renderDetections(detections);
+          $("updated").textContent = `Updated ${new Date(registry.as_of).toLocaleTimeString()}`;
+          if ($("error").dataset.stale) {
+            $("error").hidden = true;
+            delete $("error").dataset.stale;
+          }
+        } catch (error) {
+          if (mine !== epoch) return;
+          $("updated").textContent = "Data is stale";
+          $("error").textContent = error.message;
+          $("error").dataset.stale = "1";
+          $("error").hidden = false;
+        }
+      }
+      $("tenant").onchange = () => {
+        history.replaceState(null, "", "?tenant=" + encodeURIComponent($("tenant").value));
+        refresh();
+      };
+      document.addEventListener("visibilitychange", refresh);
+      refresh();
+      setInterval(refresh, 2000);
+    </script>
+  </body>
+</html>

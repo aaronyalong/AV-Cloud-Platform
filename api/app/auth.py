@@ -63,20 +63,27 @@ ROLE_LABELS = {
 _READ = {"fleet:read", "alerts:read", "commands:read"}
 PERMISSIONS: dict[str, frozenset[str]] = {
     "platform_admin": frozenset(
-        _READ | {"stats:read", "stats:export", "health:read", "tenants:switch"}
+        _READ
+        | {"stats:read", "stats:export", "health:read", "tenants:switch"}
+        | {"models:read", "models:deploy"}
     ),
     "tenant_admin": frozenset(
         _READ
         | {"alerts:act", "alerts:simulate", "commands:send", "devices:write"}
-        | {"stats:read", "stats:export", "health:read"}
+        | {"stats:read", "stats:export", "health:read", "models:read"}
     ),
     "fleet_operator": frozenset(
         _READ
         | {"alerts:act", "alerts:simulate", "commands:send", "devices:write"}
-        | {"stats:read", "stats:export"}
+        | {"stats:read", "stats:export", "models:read"}
     ),
     "support_staff": frozenset(_READ | {"alerts:act", "stats:read"}),
-    "ai_engineer": frozenset(_READ | {"alerts:simulate", "stats:read", "stats:export"}),
+    # A deployment serves every tenant, so only these two roles may make one.
+    "ai_engineer": frozenset(
+        _READ
+        | {"alerts:simulate", "stats:read", "stats:export"}
+        | {"models:read", "models:deploy"}
+    ),
     "vehicle_owner": frozenset(_READ),  # and only for the vehicles they own
     # A vehicle agent sends data and clips, and reads and answers its commands.
     "edge_agent": frozenset({"ingest:write", "commands:read"}),
@@ -91,6 +98,7 @@ PAGES: dict[str, str] = {
     "/alert-simulator": "alerts:simulate",
     "/statistics": "stats:read",
     "/system-health": "health:read",
+    "/models": "models:read",
 }
 
 # (methods, path pattern, permission) for API calls. The first match wins.
@@ -108,6 +116,8 @@ RULES: tuple[tuple[frozenset[str], re.Pattern[str], str], ...] = tuple(
         ("GET", r"^/api/v1/stats/alerts\.csv$", "stats:export"),
         ("GET", r"^/api/v1/stats", "stats:read"),
         ("GET", r"^/api/v1/system", "health:read"),
+        ("GET", r"^/api/v1/models", "models:read"),
+        ("POST", r"^/api/v1/models/[^/]+/deployments$", "models:deploy"),
         ("POST PUT", r"^/api/v1/vehicles/", "devices:write"),
         ("GET", r"", "fleet:read"),
     )
