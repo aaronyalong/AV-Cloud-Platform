@@ -1,53 +1,48 @@
 # AV Cloud Platform
 
-A multi-tenant cloud platform for simulated autonomous vehicles. CMPE 281 (Cloud Technologies) team project, San José State University, Fall 2026.
+A multi-tenant cloud platform for simulated autonomous vehicles. Vehicles send telemetry, heartbeats, events, and sound clips. The platform stores them, tracks whether each vehicle is connected, and raises an alert when a vehicle reports a hazard or the audio model hears one. Fleet staff review the alert's text and sound on a web dashboard, send the vehicle a command, and resolve it. Each fleet (tenant) sees only its own data.
 
-**Team:** Pradeep Vuyyuru (cloud lead) · Jose Quinteros (edge) · Aaron Yalong (back end) · Ralph Tchaya (AI and UI)
+CMPE 281 (Cloud Technologies) team project, San José State University, Fall 2026.
 
-## What it does
-
-Simulated vehicles send telemetry, heartbeats, and events. The platform stores them, tracks whether each vehicle is connected, and raises an alert when a vehicle reports a collision. Fleet staff respond from a web page: they send the vehicle a pull-over or slow-down command, then resolve the alert. Each fleet (tenant) sees only its own data.
-
-## Components
-
-| Component | Pages | Code |
-|---|---|---|
-| Data and IoT data management | Vehicles (`/`) | `avdata/`, `workers/`, `api/app/routes/vehicles.py`, `commands.py`, `media.py` |
-| IoT Device Manager | `/devices` | `devices.py` in `api/app/routes/`, `avdata/src/avdata/`, and `workers/src/workers/` |
-| Alert tracking | `/alerts`, `/alert-simulator` | `api/app/routes/alerts.py`, `avdata/src/avdata/alerts.py` |
-| System dashboard | `/dashboard`, `/statistics`, `/system-health` | `api/app/routes/dashboard.py`, `statistics.py`, `system.py`; HTML pages share the team API and databases. |
-| Model deployment | `/models` | `api/app/routes/models.py`, `avdata/src/avdata/models.py`, `workers/src/workers/detection.py`, `audio.py` |
-
-The integrated team application is started from the repository root with `make demo`. See [DEMO_RUNBOOK.md](DEMO_RUNBOOK.md) for how to run the final demo step by step, and [TEAM_HANDOFF.md](TEAM_HANDOFF.md) for the component contracts and remaining work. The original `smartfleet-dashboard/` component is preserved as a reference; it is not required by the shared application.
-
-## How it works
-
-```
-Vehicle simulator ──► queue ──► ingest worker ──► PostgreSQL  (vehicles, devices, commands)
-        ▲                                    └──► MongoDB     (telemetry, events, alerts)
-        │                                              ▲
-        └────────── commands ◄── FastAPI ──────────────┘
-                                    ▲
-                              browser pages
-```
-
-1. **Simulator:** 8 vehicles send telemetry twice a second and a heartbeat every 10 s. Four of them (`t-acme`: veh-07, veh-09, veh-12; `t-beta`: veh-01) also report a scripted collision every 45 s. The other four only drive, so the fleet map has traffic.
-2. **Ingest worker:** checks each message and stores it exactly once, using its message id. Telemetry and events go to MongoDB; heartbeats update PostgreSQL.
-3. **Alerts:** a collision event raises an alert, and so does a hazard sound that the audio model hears in a clip a vehicle uploads (see [Audio detection](#audio-detection)). A vehicle has at most one open alert of each type.
-4. **API:** every query is limited to the caller's tenant, by PostgreSQL row-level security and a tenant-scoped MongoDB wrapper.
-5. **Commands:** staff send a command from the alert. The vehicle acknowledges it about 2 s later and holds the lower speed for 25 s.
-
-**Connectivity:** Online ≤30 s since the last heartbeat, Stale 30–90 s, Offline >90 s or after a disconnect, Never connected before the first heartbeat, Suspended if the tenant is suspended.
-
-Everything runs on one machine. The AWS services in the team's design are replaced by local stand-ins:
-
-| In the design | In this repo |
+| | |
 |---|---|
-| CARLA and the edge agent | Vehicle simulator |
-| AWS IoT Core and SQS | In-process queue, or Amazon SQS when `QUEUE_URL` is set |
-| DocumentDB | MongoDB 7 |
-| S3 presigned URLs | Signed links to files in `media/`, or Amazon S3 when `MEDIA_BUCKET` is set |
-| Cognito sign-in | A sign-in page with demo users and signed tokens, or the `X-Tenant-Id` header when signed out |
+| Pradeep Vuyyuru | Cloud and IoT device management |
+| Jose Quinteros | Edge and system dashboard |
+| Aaron Yalong | Back end and data management |
+| Ralph Enzo Djantio Tchaya | AI and alert tracking |
+
+![The fleet dashboard with one open alert raised by a scenario](report/screenshots/dashboard.png)
+
+## What is in this repository
+
+| Item | Where |
+|---|---|
+| Final report, IEEE format | [report/AV_Cloud_Platform_IEEE_Report.pdf](report/AV_Cloud_Platform_IEEE_Report.pdf) |
+| Diagrams from the report, as PlantUML sources and images | [report/diagrams/](report/diagrams/) |
+| Slides from the 12/02 team presentation | [report/Team_Presentation_2026-12-02.pptx](report/Team_Presentation_2026-12-02.pptx) |
+| Programs | `api/`, `avdata/`, `workers/`, `scripts/` |
+| How to run the demo, step by step | [DEMO_RUNBOOK.md](DEMO_RUNBOOK.md), and [scripts/carla/README.md](scripts/carla/README.md) for CARLA |
+| Demo videos | Submitted with the project package; too large to keep here |
+
+### Where each part of the report is in the code
+
+| Report section | Code |
+|---|---|
+| III. Infrastructure and components | `compose.yaml`, `scripts/demo.sh`, `api/app/main.py`, `workers/src/workers/pipeline.py` |
+| IV. Simulator and connectivity | `workers/src/workers/simulator.py`, `avdata/src/avdata/connectivity.py` |
+| V. SQL database design | `avdata/migrations/versions/`, `avdata/src/avdata/postgres.py`, `db/init/01-roles.sh` |
+| V. NoSQL database design | `avdata/src/avdata/mongo.py`, `avdata/src/avdata/models.py` |
+| VI. Data and IoT data management | `avdata/src/avdata/ingest.py`, `messages.py`, `media.py`; `api/app/routes/vehicles.py`, `commands.py`, `media.py`, `ingest.py` |
+| VI. IoT device manager | `devices.py` in `api/app/routes/`, `avdata/src/avdata/`, and `workers/src/workers/` |
+| VI. Alert tracking and audio AI | `avdata/src/avdata/alerts.py`; `workers/src/workers/audio.py`, `detection.py`, `notify.py`; `api/app/routes/alerts.py`, `models.py` |
+| VI. Dashboard, statistics, and roles | `api/app/routes/dashboard.py`, `statistics.py`, `system.py`; `api/app/auth.py` |
+| VI. Scalability and load balancing | `workers/src/workers/queue.py`, `sqs.py`; the AWS design in `smartfleet-dashboard/infra/` is a blueprint and is not deployed |
+| VII. GUI | `api/app/static/` |
+| VIII. Edge station | `scripts/carla/`, `workers/src/workers/agent.py` |
+| IX. Application examples | [DEMO_RUNBOOK.md](DEMO_RUNBOOK.md); the scenarios in `workers/src/workers/agent.py` and `scripts/carla/scenes.py` |
+| X. Performance evaluation | `scripts/measure.py`, `scripts/train_audio_model.py`, and the tests under `*/tests/` |
+
+`smartfleet-dashboard/` is the original standalone dashboard component, kept for reference. Nothing in the running application uses it.
 
 ## Run it
 
@@ -57,62 +52,117 @@ You need [Docker](https://docs.docker.com/engine/install/) with Compose and [uv]
 make demo
 ```
 
-This starts the databases, applies migrations and indexes, seeds the demo tenants, then runs the API, the simulator, and the ingest worker. Open **http://localhost:8000**. Ctrl-C stops everything; the vehicles send a disconnect and show **Offline**.
+This starts the databases, applies migrations and indexes, seeds the demo tenants, then runs the API, the fleet simulator, and the workers. Open **http://localhost:8000**. Ctrl-C stops everything; the vehicles send a disconnect and show **Offline**.
 
-Every page has the same header: the tenant picker, a light that shows whether the page's data is current, who is signed in, and one row of tabs. The tabs use short names (**Alerts**, **Devices**, **Models**, **Health**, **Simulator**) for the pages headed Alert Management, IoT Device Manager, Model Deployment, System Health, and Alert Simulator. The pages are laid out to work in half a screen, beside the simulator: below about 1080 px wide, a list and its details stack, and the Dashboard puts its open alerts above the map. The header is `shell.js` and the styles are `app.css`, both in `api/app/static/`.
+| Command | What it does |
+|---|---|
+| `make demo` | Everything, on port 8000 |
+| `make demo ARGS="--calm"` | The same, but the simulated vehicles only drive, so the only alerts are the ones a scenario raises |
+| `make reset` | Clears alerts, events, telemetry, and commands for a clean start. Safe while the demo runs. |
+| `make test` | 256 tests, against separate `av_test` databases |
 
-Things to try:
+### Things to try
+
+Every page has the same header: the tenant picker, a light that shows whether the page's data is current, who is signed in, and one row of tabs. The pages are laid out to work in half a screen, beside the simulator.
 
 | Show | How |
 |---|---|
-| Fleet overview | Open **Dashboard**: status tiles, the open alerts, and the fleet map. Click a vehicle on the map for its details, or an alert to open it. |
-| Fleet statistics | Open **Statistics** for alert trends, UTC heatmaps, response times, and a complete tenant-scoped CSV export. |
-| Service health | Open **System Health** for actual database checks, tenant inventory, and recent API measurements. |
-| Alert history | In **Alert Management**, choose **All alerts and history**, select a closed alert, and review its status changes and notes. |
-| Live status and telemetry | On the **Vehicles** page, click a vehicle row. The page refreshes every 2 seconds. |
-| Alert to resolution | Open **Alert Management** and select a collision alert. Click **Send pull-over**: the command shows **Sent**, then **Acked**. Then click **Resolve**. |
-| A scripted scenario | `uv run python -m workers.agent --scenario emergency-vehicle` in a second terminal. `carla-01` comes online, and 8 seconds later its alert appears with the scenario's name, a description, and the sound clip. See [Rehearse without CARLA](#rehearse-without-carla). |
-| Deploy a model | Open **Model Deployment**. Run `uv run python -m workers.agent --scenario child-left-behind`: version 1.0 raises no alert. Click **Deploy 2.0** and run it again: a Passenger Sound alert appears. **Roll back to 1.0** undoes it. See [Model deployment](#model-deployment). |
-| Manual alert | Open **Alert Simulator**, pick a vehicle and alert type, and click **Generate Alert**. |
-| Sensors | Open **IoT Device Manager**, select a vehicle and a sensor, change a setting, and run diagnostics. |
-| Tenant isolation | Switch the tenant picker to `t-beta`: only Beta Mobility's two vehicles are visible. |
-| A clean start | `make reset` clears alerts and history; `make demo ARGS="--calm"` runs a fleet that raises no alerts of its own. See [A clean start for a demo](#a-clean-start-for-a-demo). |
-| Lost connection | `make demo ARGS="--stop veh-09"`. veh-09 goes silent after 20 s, then shows **Stale**, then **Offline**. |
+| Fleet overview | **Dashboard**: status tiles, the open alerts, and the fleet map. Select a vehicle on the map for its details, or an alert to open it. |
+| Live status and telemetry | **Vehicles**: select a vehicle. The page refreshes every 2 seconds. |
+| A scripted scenario | In a second terminal, `uv run python -m workers.agent --scenario emergency-vehicle`. The vehicle `carla-01` comes online, and 8 seconds later its alert appears with the scenario's name, a description, and the sound clip. See [Scenarios](#scenarios). |
+| Alert to resolution | **Alerts**: select an alert, play its **Captured evidence**, choose **Send pull-over** (the command goes from **Sent** to **Acknowledged**), then **Resolve**. |
+| Alert history | **Alerts**: set **View** to **All alerts and history** and select a closed alert to see its status changes and notes. |
+| Deploy a model | **Models**: play `child-left-behind` with version 1.0 deployed and no alert appears. Choose **Deploy 2.0** and play it again: a Passenger Sound alert appears. **Roll back to 1.0** undoes it. See [Model deployment](#model-deployment). |
+| Sensors | **Devices**: select a vehicle and a sensor, change a setting, and run diagnostics. |
+| Manual alert | **Simulator**: pick a vehicle and an alert type, and choose **Generate Alert**. |
+| Reports | **Statistics** for alert trends, a weekday and hour heatmap, response times, and a CSV export. **Health** for database checks and API response times. |
+| Roles | **Sign in** as one of the demo users. See [Sign-in and roles](#sign-in-and-roles). |
+| Tenant isolation | Switch the tenant picker to Beta Mobility: only its two vehicles and its alerts are visible. |
+| Lost connection | `make demo ARGS="--stop veh-09"`. veh-09 goes silent after 20 s, then shows **Stale**, then **Offline**, and a disconnect alert is raised. |
 | Duplicates stored once | `make demo ARGS="--replay-duplicates 20"`. The worker's log shows `'duplicate': 20`. |
-| Tests | `make test` |
 
-## Deploy on EC2
+## How it works
 
-Tested on a `t3.small` instance running Ubuntu 26.04 with 20 GiB of storage.
+```
+CARLA bridge ────┐
+Stand-in agent ──┴─► HTTP ingest ──┐
+Fleet simulator ──► queue ─────────┴─► ingestion ──► PostgreSQL  vehicles, devices, sensors, commands
+                                           │    └──► MongoDB     telemetry, events, alerts, model registry
+sound clips ──► media store ──► audio detector ──► alerts ──► notifier
+                                           ▲
+browser pages ◄──► FastAPI ◄───────────────┘
+                      └──► commands ──► vehicles
+```
 
-1. In the instance's security group, allow TCP ports 22 and 8000 from your own IPv4 address only. Sign-in has no passwords, so the security group is the only access control.
-2. Connect over SSH and install the tools:
-   ```bash
-   sudo apt-get update && sudo apt-get install -y docker.io docker-compose-v2 git make curl tmux
-   sudo usermod -aG docker $USER
-   curl -LsSf https://astral.sh/uv/install.sh | sh
-   exit
-   ```
-3. Connect again, so the Docker permission takes effect, then start the demo:
-   ```bash
-   git clone https://github.com/aaronyalong/AV-Cloud-Platform.git
-   cd AV-Cloud-Platform
-   tmux new -s demo
-   API_HOST=0.0.0.0 make demo
-   ```
-4. Open `http://<public IPv4 address>:8000`.
+1. **Vehicles.** Eight simulated vehicles send telemetry twice a second and a heartbeat every 10 seconds. Four of them also report a scripted collision every 45 seconds and upload a sound clip every 40 seconds; the other four only drive, so the fleet map has traffic. A ninth vehicle, `carla-01`, is driven from outside: by the CARLA bridge or by the stand-in agent.
+2. **Ingestion.** Each message is checked and stored exactly once, using its message id. Telemetry and events go to MongoDB; heartbeats update PostgreSQL.
+3. **Alerts.** An event that names a hazard, such as a collision, raises an alert at once. A sound clip is classified by the deployed audio model, which raises an alert if it hears a hazard (see [Audio detection](#audio-detection)). A vehicle has at most one open alert of each type.
+4. **API.** Every query is limited to the caller's tenant, by PostgreSQL row-level security and a tenant-scoped MongoDB wrapper.
+5. **Commands.** Staff send a pull-over or slow-down from the alert. The vehicle acknowledges it and holds the lower speed for 25 seconds.
 
-`API_HOST=0.0.0.0` makes the API reachable from other machines. `tmux` keeps the demo running after you disconnect: press Ctrl-b then d to detach, and run `tmux attach -t demo` to return. The public address changes each time the instance is stopped and started.
+**Connectivity** comes from heartbeats only: Online up to 30 s since the last one, Stale from 30 to 90 s, Offline after 90 s or after a disconnect, Never connected before the first heartbeat, Suspended if the tenant is suspended.
 
-## Connect CARLA or another vehicle agent
+Everything runs on one machine. The AWS services in the team's design are replaced by local stand-ins, three of which can be switched to the real service (see [AWS services](#aws-services)):
 
-The vehicle `carla-01` in tenant `t-acme` is registered for an outside agent, such as a CARLA bridge. The simulator does not drive it, so everything shown for it comes from what the agent sends. Until it sends a heartbeat it shows as **Never connected**.
+| In the design | In this repository |
+|---|---|
+| CARLA and the edge agent | A CARLA bridge for Windows (`scripts/carla/`), a stand-in agent that plays the same scenarios, and the Python fleet simulator |
+| AWS IoT Core | An HTTP ingest endpoint |
+| Amazon SQS | An in-process queue, or SQS when `QUEUE_URL` is set |
+| Amazon SNS | A log line, or SNS when `ALERT_TOPIC_ARN` is set |
+| Amazon S3 presigned URLs | Signed links to files in `media/`, or S3 when `MEDIA_BUCKET` is set |
+| DocumentDB | MongoDB 7, using only features DocumentDB supports |
+| Cognito sign-in | A sign-in page with demo users and signed tokens |
+| ECS Fargate behind a load balancer | One process of each kind, on a laptop or one EC2 instance |
 
-### Windows CARLA demo
+## Scenarios
 
-Follow the [CARLA setup and scene guide](scripts/carla/README.md) for the three tested Windows scenarios. The siren and parked break-in use audio inference. The collision uses a CARLA contact sensor with illustrative audio. Each alert includes a scenario name and replayable evidence. Run only one publisher for `carla-01`.
+A scenario is something that happens to `carla-01`, which the platform must turn into an alert with a name, a text description, and a sound clip.
 
-### What the agent does
+### With CARLA
+
+[scripts/carla/README.md](scripts/carla/README.md) sets up CARLA 0.9.16 on Windows and runs three scenarios: an approaching ambulance, a break-in while parked, and a collision. The siren and the break-in are recognised by the audio model. The collision comes from CARLA's contact sensor, with a sound attached to illustrate it. Run only one publisher for `carla-01` at a time.
+
+### Without CARLA
+
+A stand-in agent plays eight named scenarios through the same calls the bridge makes. With `make demo` running:
+
+```bash
+uv run python -m workers.agent --list
+uv run python -m workers.agent --scenario emergency-vehicle
+uv run python -m workers.agent --scenario collision --url http://<address>:8000
+```
+
+| Scenario | What the vehicle sends | Alert |
+|---|---|---|
+| `emergency-vehicle` | A clip of a siren | Emergency Audio Detected (high) |
+| `collision` | A `collision` event with a sound as evidence, then stops | Collision Detected (high) |
+| `break-in` | A clip of breaking glass, while parked | Glass Break-in Detected (high) |
+| `horn` | A clip of a car horn | Vehicle Alarm Triggered (medium) |
+| `harsh-braking` | A `harsh_braking` event, braking from 45 to 8 km/h | Harsh Braking (medium) |
+| `child-left-behind` | A clip of a baby crying, while parked | Passenger Sound Detected (high), once model 2.0 is deployed |
+| `pet-left-behind` | A clip of a dog barking, while parked | Animal Sound Detected (medium), once model 2.0 is deployed |
+| `normal` | A clip of ordinary road noise | None |
+
+The scenario happens 8 seconds in (`--lead`), and the vehicle keeps driving and answering commands for 2 minutes (`--duration`). Send it a pull-over from the alert and it stops and acknowledges. The motion and the clips are scripted, and the clips are dataset recordings: this checks the platform, it does not simulate driving.
+
+The agent is one file, `workers/src/workers/agent.py`, and needs only the Python standard library. Its `VehicleClient` class holds every call a bridge makes.
+
+### A clean start
+
+```bash
+make demo ARGS="--calm"       # the simulated vehicles only drive
+make reset                    # in a second terminal, before each run-through
+make reset ARGS="--dry-run"   # only count what would be cleared
+```
+
+A vehicle keeps one open alert of each type, so an alert left open from an earlier run stops the same scenario raising a new one. `make reset` clears every demo tenant's alerts, events, telemetry, and commands, puts the alert rules back to their defaults, and deploys audio model 1.0 again if another version was in use. A vehicle that is not connected goes back to **Never connected**, so it raises no disconnect alert. Tenants, vehicles, sensors, the deployment history, and uploaded media are kept.
+
+`--calm` stops the simulated vehicles reporting collisions and uploading sound clips. Without it they raise an alert of their own every 40 seconds or so.
+
+## Connect a vehicle agent
+
+`carla-01` in tenant `t-acme` is registered for an outside agent. The simulator does not drive it, so everything shown for it comes from what the agent sends. Until it sends a heartbeat it shows as **Never connected**. To register more vehicles, add them to `EXTERNAL_FLEET` in `workers/src/workers/seed.py` and restart the demo.
 
 1. **Sign in.** `POST /api/v1/auth/login` with `{"email": "edge-agent@example.com"}`. Send the returned token on every call as `Authorization: Bearer <token>`. It lasts 8 hours. While `AUTH_REQUIRED` is unset, the header `X-Tenant-Id: t-acme` works in its place.
 2. **Send messages.** Post one message at a time to `POST /internal/v1/ingest`:
@@ -134,82 +184,27 @@ Follow the [CARLA setup and scene guide](scripts/carla/README.md) for the three 
 | `event` | When something happens | `type` and `severity` (`low`, `medium`, or `high`), plus the optional fields below |
 | `disconnect` | On a clean shutdown | `{}` |
 
-`ts` is the time of the reading in UTC, and `msg_id` must be new for every message: a repeated id is stored once. `x` and `y` are in metres, so CARLA's own coordinates can be sent as they are. To register more vehicles, add them to `EXTERNAL_FLEET` in `workers/src/workers/seed.py` and restart the demo.
+`ts` is the time of the reading in UTC, and `msg_id` must be new for every message: a repeated id is stored once. `x` and `y` are in metres, so CARLA's own coordinates can be sent as they are.
 
-### Events and the alerts they raise
-
-There are two ways for a scenario to become an alert.
+There are two ways for an event to become an alert:
 
 - **The vehicle says what happened.** An event of one of these types raises its alert at once: `collision`, `harsh_braking`, `glass_break`, `vehicle_alarm`, `emergency_audio`, `passenger_sound`, `animal_sound`.
-- **The vehicle uploads a sound and the audio model decides.** Upload a WAV clip, then send an event of type `audio_clip` with `"evidence": {"audio": "<key>"}`. The deployed model analyses it within a second or two and raises an alert if it hears a hazard sound it was taught (see [Audio detection](#audio-detection)).
+- **The vehicle uploads a sound and the audio model decides.** Upload a WAV clip, then send an event of type `audio_clip` with `"evidence": {"audio": "<key>"}`. The deployed model analyses it within about a second and raises an alert if it hears a hazard sound it was taught.
 
 Optional event fields, all shown on the alert:
 
 | Field | Shown as |
 |---|---|
-| `scenario` | The scenario's name, in the alert list, the dashboard feed, and the alert's details (80 characters at most) |
+| `scenario` | The scenario's name, in the alert list, the dashboard, and the alert's details (80 characters at most) |
 | `description` | The alert's text. Without it the text is "Reported by the vehicle at N km/h." An audio alert writes its own text from what the model heard. |
 | `evidence` | `{"audio": "<key>"}` and `{"frame": "<key>"}` give the alert a sound player and a picture |
 | `speed_kmh`, `confidence`, `model_version` | Used in the text and the details |
 
-The message's `run_id` is shown on the alert as its simulation run. A vehicle keeps one open alert of each type, so resolve an alert before playing the same scenario again, or clear everything with `make reset` (see [A clean start for a demo](#a-clean-start-for-a-demo)).
-
-### Rehearse without CARLA
-
-A stand-in agent plays named scenarios for `carla-01` through exactly the calls above. With `make demo` running:
-
-```bash
-uv run python -m workers.agent --list
-uv run python -m workers.agent --scenario emergency-vehicle
-uv run python -m workers.agent --scenario collision --url http://<address>:8000
-```
-
-| Scenario | What the vehicle sends | Alert |
-|---|---|---|
-| `collision` | A `collision` event with the sound of the impact as evidence, then stops | Collision Detected (high) |
-| `emergency-vehicle` | A clip of a siren | Emergency Audio Detected (high) |
-| `break-in` | A clip of breaking glass, while parked | Glass Break-in Detected (high) |
-| `horn` | A clip of a car horn | Vehicle Alarm Triggered (medium) |
-| `harsh-braking` | A `harsh_braking` event, braking from 45 to 8 km/h | Harsh Braking (medium) |
-| `child-left-behind` | A clip of a baby crying, while parked | Passenger Sound Detected (high), once model 2.0 is deployed |
-| `pet-left-behind` | A clip of a dog barking, while parked | Animal Sound Detected (medium), once model 2.0 is deployed |
-| `normal` | A clip of ordinary road noise | None |
-
-### A clean start for a demo
-
-```bash
-make demo ARGS="--calm"       # the simulated vehicles only drive
-make reset                    # in a second terminal, before each run-through
-make reset ARGS="--dry-run"   # only count what would be cleared
-```
-
-`--calm` stops the simulated vehicles reporting collisions and uploading sound clips, so the only alerts on the dashboard are the ones a scenario raises. Without it, they raise an alert of their own every 40 seconds or so.
-
-`make reset` clears every demo tenant's alerts, events, telemetry, and commands, puts the alert rules back to their defaults, and deploys audio model 1.0 again if another version was in use. A vehicle that is not connected goes back to **Never connected**, so it raises no disconnect alert. Tenants, vehicles, sensors, the deployment history, and uploaded media are kept. It is safe while `make demo` is running: the vehicles keep driving, and their telemetry builds up again.
-
-The scenario happens 8 seconds in (`--lead`), and the vehicle keeps driving and answering commands for 2 minutes (`--duration`). Send it a pull-over from the alert and it stops and acknowledges. The motion and the clips are scripted, and the clips are dataset recordings: this checks the platform, it does not simulate driving.
-
-The agent is one file, `workers/src/workers/agent.py`, and needs only the Python standard library. Its `VehicleClient` class holds every call a real bridge makes, so it can be copied next to CARLA together with the clips in `workers/src/workers/audio_clips/`.
-
-## AWS services
-
-Three AWS services can replace their local stand-ins. Each is switched on by one setting in `.env` and off by leaving it out, so the platform runs the same way with none, some, or all of them.
-
-| Service | Setting | What it does |
-|---|---|---|
-| Amazon S3 | `MEDIA_BUCKET` | Stores sound clips and camera frames. The API hands out presigned links that expire after 5 minutes. |
-| Amazon SQS | `QUEUE_URL` | Carries vehicle messages from the vehicles to the ingest worker, in batches of 10. |
-| Amazon SNS | `ALERT_TOPIC_ARN` | Emails or texts the topic's subscribers once for each new high-severity alert. Without it, the notification is written to the log. |
-
-Also set `AWS_REGION`, and optionally `DASHBOARD_URL` so a notification links to its alert. Credentials come from the EC2 instance's IAM role, never from `.env`. The pipeline logs which services it is using when it starts.
-
-The role needs `s3:GetObject` and `s3:PutObject` on the bucket; `sqs:SendMessage`, `sqs:ReceiveMessage`, `sqs:DeleteMessage`, and `sqs:GetQueueAttributes` on the queue; and `sns:Publish` on the topic.
-
-SQS delivers a message at least once and in no fixed order. That changes nothing here, because the ingest worker stores each message id once and orders data by its timestamp.
+The message's `run_id` is shown on the alert as its simulation run.
 
 ## Audio detection
 
-Each demo vehicle uploads a 5-second sound clip every 40 seconds. The vehicle doesn't say what is in the clip. The audio detector, a worker that runs with the pipeline, classifies it with the deployed model and raises an alert for a hazard sound, with the model's confidence and the clip attached as playable evidence.
+A vehicle uploads a 5-second sound clip and doesn't say what is in it. The audio detector, a worker that runs with the pipeline, classifies the clip with the deployed model and raises an alert for a hazard sound, with the model's confidence and the clip attached as playable evidence.
 
 | The model hears | Alert raised | Severity | Taught to |
 |---|---|---|---|
@@ -237,7 +232,9 @@ The 13 demo clips in `workers/src/workers/audio_clips/` come from the held-out p
 
 ## Model deployment
 
-The **Model Deployment** page (`/models`) shows the versions of the audio model, how each was measured, which one is deployed, and what the model has been hearing.
+The **Models** page (`/models`) shows the versions of the audio model, how each was measured, which one is deployed, and what the model has been hearing.
+
+![The Model Deployment page](report/screenshots/models.png)
 
 - **Registry:** when the pipeline starts, the detection worker registers every version it has a file for, with its sounds and measurements. On a fresh installation it deploys 1.0.
 - **Deploy and roll back:** deploying a version adds a record to the deployment history, with who did it and why. The newest record is the version in use. Rolling back is deploying the earlier version, so the history is never rewritten.
@@ -249,53 +246,94 @@ To see a deployment change an outcome, play the `child-left-behind` scenario wit
 
 ## Sign-in and roles
 
-Open **Sign in** in the navigation (or `/login`) and pick a demo user. The page then acts as that user: the API takes the tenant and role from a signed token, the navigation shows only the pages that role may open, and the tenant picker is fixed to the user's tenant. The roles and their permissions follow the system dashboard design on the `vla_dashboard_andres` branch.
+Choose **Sign in** in the header (or open `/login`) and pick a demo user. There are no passwords. The page then acts as that user: the API takes the tenant and role from a signed token, the tabs show only the pages that role may open, and the tenant picker is fixed to the user's tenant.
 
-| Role | Can do |
-|---|---|
-| Platform admin | View everything, open any tenant, see system health, deploy models. Cannot act on alerts. |
-| Tenant admin | Everything within one tenant, including system health. Can view models. |
-| Fleet operator | Respond to alerts, command vehicles, manage sensors, create test alerts, export statistics, view models |
-| Support staff | Respond to alerts and view statistics |
-| AI engineer | View, create test alerts, export statistics, deploy models |
-| Vehicle owner | View only, and only the vehicles they own. The demo owner owns `veh-07`. |
+| User | Role | Can do |
+|---|---|---|
+| Priya Patel | Platform admin | View everything, open any tenant, see system health, deploy models. Cannot act on alerts. |
+| Tom Nguyen | Tenant admin | Everything within one tenant, including system health. Can view models. |
+| Jordan Rivera | Fleet operator | Respond to alerts, command vehicles, manage sensors, create test alerts, export statistics, view models |
+| Mei Chen | Support staff | Respond to alerts and view statistics |
+| Ana Lopez | AI engineer | View, create test alerts, export statistics, deploy models |
+| Owen Brooks | Vehicle owner | View only, and only the vehicles they own. He owns `veh-07`. |
+| Sam Ortiz | Fleet operator, Beta Mobility | The same as Jordan Rivera, in the other tenant |
 
-Signed out, every page works as before with the tenant picker. To make sign-in mandatory, set `AUTH_REQUIRED=true` in `.env`; a signed-out visit then goes to the sign-in page. The rules are in one table in `api/app/auth.py`. An external vehicle agent signs in as `edge-agent@example.com` through `POST /api/v1/auth/login`. That account may only send vehicle data, upload clips, and read and answer its vehicle's commands.
+Signed out, every page works with the tenant picker. To make sign-in mandatory, set `AUTH_REQUIRED=true` in `.env`; a signed-out visit then goes to the sign-in page. The rules are in one table in `api/app/auth.py`. A vehicle agent signs in as `edge-agent@example.com`. That account may only send vehicle data, upload clips, and read and answer its vehicle's commands.
 
 ## API
 
-All routes need a sign-in token or an `X-Tenant-Id` header (see [Sign-in and roles](#sign-in-and-roles)). Full details are at `/docs` while the API is running.
+All routes need a sign-in token or an `X-Tenant-Id` header. Full details are at `/docs` while the API is running.
 
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/v1/dashboard/summary` | Status tiles and the newest open alerts |
 | GET | `/api/v1/dashboard/map` | Each vehicle's last position, connectivity, and worst open alert |
-| GET | `/api/v1/stats/alerts` | Alert totals, timeline, heatmap, false-alarm rate, and recorded response measurements (`from`, `to`, `bucket`, `group_by`) |
-| GET | `/api/v1/stats/alerts.csv` | Stream all matching authorized alert rows as CSV |
-| GET | `/api/v1/system/health` | Database probes, tenant inventory, and recent process-local API measurements |
-| GET | `/api/v1/models` | Each model's versions with their measurements, the deployed version, and the deployment history |
-| POST | `/api/v1/models/{model}/deployments` | Deploy a version, or roll back to one: `{version, note?}`. 409 if it is already deployed. |
-| GET | `/api/v1/models/detections` | What the audio model heard in the tenant's clips, with totals for each version |
 | GET | `/api/v1/vehicles` | Vehicles with connectivity status and open alert count |
 | GET | `/api/v1/telemetry` | A vehicle's telemetry |
 | GET | `/api/v1/events` | A vehicle's events |
-| GET | `/api/v1/media/download-url` | A 5-minute signed link to a media file |
 | GET, POST | `/api/v1/alerts` | List or create alerts |
 | GET, PATCH | `/api/v1/alerts/{alert_id}` | Read history or change status; optional `version` prevents lost updates, and `note` records context |
+| GET, PUT | `/api/v1/alerts/preferences` | The tenant's alert rules |
 | GET, POST | `/internal/v1/vehicles/{vehicle_id}/commands` | List or send pull-over and slow-down commands. Sending returns 409 if the vehicle is offline. |
 | POST | `/internal/v1/vehicles/{vehicle_id}/commands/{command_id}/ack` | A vehicle agent's answer to a command |
 | POST | `/internal/v1/ingest` | One message from a vehicle agent |
 | PUT | `/api/v1/media/upload` | Store a sound clip or camera frame from a vehicle agent |
+| GET | `/api/v1/media/download-url` | A 5-minute signed link to a media file |
+| GET | `/api/v1/models` | Each model's versions with their measurements, the deployed version, and the deployment history |
+| POST | `/api/v1/models/{model}/deployments` | Deploy a version, or roll back to one: `{version, note?}`. 409 if it is already deployed. |
+| GET | `/api/v1/models/detections` | What the audio model heard in the tenant's clips, with totals for each version |
 | GET, POST | `/api/v1/vehicles/{vehicle_id}/devices` | List or register sensors |
 | PUT | `/api/v1/vehicles/{vehicle_id}/config` | Change a sensor's settings |
 | GET | `/api/v1/vehicles/{vehicle_id}/connectivity` | Sensor connectivity |
 | GET, POST | `/api/v1/vehicles/{vehicle_id}/commands` | List or send sensor maintenance commands |
+| GET | `/api/v1/stats/alerts` | Alert totals, timeline, heatmap, false-alarm rate, and response times (`from`, `to`, `bucket`, `group_by`) |
+| GET | `/api/v1/stats/alerts.csv` | The same alerts as a CSV download |
+| GET | `/api/v1/system/health` | Database checks, tenant inventory, and recent API response times |
 
 The device routes also need `X-User-Role: staff` or `owner`. `owner` is read-only.
 
+## AWS services
+
+Three AWS services can replace their local stand-ins. Each is switched on by one setting in `.env` and off by leaving it out, so the platform runs the same way with none, some, or all of them.
+
+| Service | Setting | What it does |
+|---|---|---|
+| Amazon S3 | `MEDIA_BUCKET` | Stores sound clips and camera frames. The API hands out presigned links that expire after 5 minutes. |
+| Amazon SQS | `QUEUE_URL` | Carries vehicle messages from the vehicles to the ingest worker, in batches of 10. |
+| Amazon SNS | `ALERT_TOPIC_ARN` | Emails or texts the topic's subscribers once for each new high-severity alert. Without it, the notification is written to the log. |
+
+Also set `AWS_REGION`, and optionally `DASHBOARD_URL` so a notification links to its alert. Credentials come from the EC2 instance's IAM role, never from `.env`. The pipeline logs which services it is using when it starts.
+
+The role needs `s3:GetObject` and `s3:PutObject` on the bucket; `sqs:SendMessage`, `sqs:ReceiveMessage`, `sqs:DeleteMessage`, and `sqs:GetQueueAttributes` on the queue; and `sns:Publish` on the topic.
+
+SQS delivers a message at least once and in no fixed order. That changes nothing here, because ingestion stores each message id once and orders data by its timestamp.
+
+## Deploy on EC2
+
+Tested on a `t3.small` instance running Ubuntu 26.04 with 20 GiB of storage.
+
+1. In the instance's security group, allow TCP ports 22 and 8000 from your own IPv4 address only. Sign-in has no passwords, so the security group is the only access control.
+2. Connect over SSH and install the tools:
+   ```bash
+   sudo apt-get update && sudo apt-get install -y docker.io docker-compose-v2 git make curl tmux
+   sudo usermod -aG docker $USER
+   curl -LsSf https://astral.sh/uv/install.sh | sh
+   exit
+   ```
+3. Connect again, so the Docker permission takes effect, then start the demo:
+   ```bash
+   git clone https://github.com/aaronyalong/AV-Cloud-Platform.git
+   cd AV-Cloud-Platform
+   tmux new -s demo
+   API_HOST=0.0.0.0 make demo
+   ```
+4. Open `http://<public IPv4 address>:8000`.
+
+`API_HOST=0.0.0.0` makes the API reachable from other machines. `tmux` keeps the demo running after you disconnect: press Ctrl-b then d to detach, and run `tmux attach -t demo` to return. The public address changes each time the instance is stopped and started.
+
 ## Measurements
 
-`scripts/measure.py` measures the running platform. It acts as `carla-01` through the same HTTP calls a CARLA bridge makes, and reads the results back through the API the pages use.
+`scripts/measure.py` measures the running platform. It acts as `carla-01` through the same HTTP calls a bridge makes, and reads the results back through the API the pages use.
 
 ```bash
 make demo ARGS="--calm"            # in one terminal
@@ -319,6 +357,15 @@ The audio alert takes longer because the detection worker looks for new clips on
 
 ## Development
 
+```
+api/        FastAPI service: routes, sign-in and roles, and the web pages (api/app/static/)
+avdata/     Shared data access: PostgreSQL migrations and row-level security, MongoDB collections, ingestion
+workers/    Fleet simulator, audio detector, alert notifier, sensor agent, stand-in vehicle agent, seed and reset
+scripts/    demo.sh (make demo), measure.py, train_audio_model.py, and the CARLA bridge (scripts/carla/)
+report/     Final report, diagrams, slides, and screenshots
+db/         Creates the PostgreSQL roles when the database container first starts
+```
+
 ```bash
 cp .env.example .env                                  # local-only passwords and URLs
 docker compose up -d --wait                           # PostgreSQL 16 and MongoDB 7
@@ -326,6 +373,7 @@ uv sync --all-packages                                # Python dependencies
 uv run --env-file .env alembic upgrade head           # tables and security policies
 uv run --env-file .env python -m avdata.mongo         # MongoDB indexes
 make test                                             # all tests should pass
+uv run ruff check .                                   # lint
 uv run --env-file .env uvicorn app.main:app --reload  # API on http://localhost:8000
 ```
 
@@ -334,15 +382,14 @@ Things to know:
 - **Tenant isolation:** the API connects to PostgreSQL as `av_app`, which sees only the rows of the tenant set on the current transaction. Set the tenant with `avdata.postgres.tenant_transaction`. Never connect the app as the `postgres` superuser, because superusers skip row-level security.
 - **Schema changes are migrations.** Add a file under `avdata/migrations/versions/`. Every table with a `tenant_id` column needs row-level security; a test fails if it's missing.
 - **Tests use separate databases** named `av_test`, rebuilt on every run, so they never touch your demo data.
-- **Resetting:** `docker compose down -v` deletes all local data. You need it after changing passwords in `.env`.
+- **Resetting:** `make reset` clears the demo's history. `docker compose down -v` deletes all local data; you need it after changing passwords in `.env`.
 - **Port conflicts:** if 5432 or 27017 is taken, change `POSTGRES_PORT` or `MONGO_PORT` in `.env`, and update the matching URLs in the same file.
 
-## Not built yet
+## Known limits
 
-- **Real sign-in:** the demo users have no passwords, and signed-out callers can still name any tenant in a header unless `AUTH_REQUIRED` is set. The Alert Management and Vehicles pages hide the alert and command buttons a role can't use; other pages still show theirs, and the API refuses them.
-- **CARLA:** the eight fleet vehicles are simulated in Python. `carla-01` is registered for a CARLA bridge (see [Connect CARLA or another vehicle agent](#connect-carla-or-another-vehicle-agent)), but the bridge itself is not in this repo. The stand-in agent here scripts the vehicle's motion and plays dataset recordings.
-- **Audio from the simulation:** the audio model is real, but the clips vehicles upload are dataset recordings, not sound captured in CARLA. The model is small and knows five hazard sounds at most.
-- **Managed AWS services:** S3, SQS, and SNS can be switched on (see [AWS services](#aws-services)). IoT Core, Cognito, and DocumentDB are still replaced by the local stand-ins above.
-- **More of model deployment:** a version is a file shipped with the code, so adding one means a new release. There is no upload of a model file, no gradual rollout, and one deployment serves every tenant.
-- **More of the dashboard design:** authenticated roles, preferences, asynchronous exports, and rollup caching remain future integration work. Statistics and service health now use the shared platform directly.
-- **Measurement scope:** first API delivery is recorded when an alert enters the dashboard feed; it is not browser display latency. Health metrics cover recent requests in one API process and reset on restart.
+- **Sign-in is a demonstration.** The demo users have no passwords, and signed-out callers can name any tenant in a header unless `AUTH_REQUIRED` is set. The Alerts and Vehicles pages hide the buttons a role can't use; other pages still show theirs, and the API refuses them.
+- **The sounds are recordings.** The audio model is real, but the clips vehicles upload are dataset recordings, not sound captured in CARLA. The CARLA bridge plays a prerecorded clip and uploads the same file. The model is small and knows five hazard sounds at most.
+- **Most of the fleet is simulated in Python.** Only `carla-01` is driven by CARLA, and its three CARLA scenarios run on Windows.
+- **Some AWS services are stand-ins.** S3, SQS, and SNS can be switched on. IoT Core, Cognito, DocumentDB, and the load-balanced deployment in the design are replaced by the local stand-ins above.
+- **Model versions ship with the code.** Adding one means a new release. There is no upload of a model file, no gradual rollout, and one deployment serves every tenant.
+- **Measurements are local.** The figures above come from one laptop. Health figures cover recent requests in one API process and start again when it restarts.

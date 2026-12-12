@@ -1,4 +1,4 @@
-> **Historical standalone component.** The team application is now the repository-root `make demo` stack. Dashboard, statistics, health, CSV export, and alert history use the shared API and databases there; see [the team handoff](../TEAM_HANDOFF.md). The standalone code below is preserved for reference and future model/authentication work. Its bridge and separate databases are not needed for the integrated demo.
+> **Historical standalone component.** The team application is now the repository-root `make demo` stack. Dashboard, statistics, health, CSV export, and alert history use the shared API and databases there; see [the root README](../README.md). The standalone code below is preserved for reference and future model/authentication work. Its bridge and separate databases are not needed for the integrated demo.
 
 # SmartFleet System Dashboard (component)
 

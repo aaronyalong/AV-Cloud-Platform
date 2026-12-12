@@ -94,7 +94,7 @@ Say "two versions of one audio model", not "two audio models". Version 2.0 is sl
 | A scenario raises no alert | The vehicle already has an open alert of that type, or the alert type was switched off under **Alert rules** | `make reset`, or resolve the earlier alert |
 | `child-left-behind` or `pet-left-behind` raises no alert | Version 1.0 is deployed | Deploy 2.0 on **Models** |
 | `carla-01` stays **Never connected** | No heartbeat is arriving | Check the bridge's address and the `curl` in step 3 of the preparation |
-| The bridge gets `422` | A malformed message, or a vehicle that is not registered | Compare the message with the README's "Connect CARLA" section |
+| The bridge gets `422` | A malformed message, or a vehicle that is not registered | Compare the message with the README's "Connect a vehicle agent" section |
 | A command stays **Sent**, then shows **Expired** | The bridge is not asking for commands | It must poll every second and acknowledge each one |
 | Alerts from other vehicles keep appearing | The platform was started without `--calm` | Restart it with `--calm`, then `make reset` |
 | An alert has no status or command buttons | Signed in as a role that can only view, such as the platform admin or the AI engineer | Sign in as Jordan Rivera |
