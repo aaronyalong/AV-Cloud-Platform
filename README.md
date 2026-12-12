@@ -121,11 +121,11 @@ A scenario is something that happens to `carla-01`, which the platform must turn
 
 ### With CARLA
 
-[scripts/carla/README.md](scripts/carla/README.md) sets up CARLA 0.9.16 on Windows and runs three scenarios: an approaching ambulance, a break-in while parked, and a collision. The siren and the break-in are recognised by the audio model. The collision comes from CARLA's contact sensor, with a sound attached to illustrate it. Run only one publisher for `carla-01` at a time.
+[scripts/carla/README.md](scripts/carla/README.md) sets up CARLA 0.9.16 on Windows and runs three scenarios: an approaching ambulance, a break-in while parked, and a collision. The siren and the break-in are recognised by the audio model. The collision comes from CARLA's contact sensor, with a sound attached to illustrate it. Run only one publisher for `carla-01` at a time. These three are the scenarios shown in the demo video.
 
 ### Without CARLA
 
-A stand-in agent plays eight named scenarios through the same calls the bridge makes. With `make demo` running:
+A stand-in agent plays eight named scenarios through the same calls the bridge makes: the three above and five more that have no CARLA scene. It is for trying the platform on a machine without CARLA, and is not in the demo video. With `make demo` running:
 
 ```bash
 uv run python -m workers.agent --list
