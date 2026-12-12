@@ -1,8 +1,6 @@
 # Demo runbook
 
-How to run the final demo: a scenario happens in CARLA, an alert appears on the dashboard with a text description and a sound clip, and a staff member reviews and resolves it. Every command here was run against the local demo on 2026-12-10. The CARLA bridge itself is not in this repository, so the CARLA steps describe what it must send, not how it is started.
-
-The professor asked for "scenario-based alerts" with "both text/audio illustrations". We read that as: each scenario is named on its alert, the alert explains in words what happened, and the alert plays the recorded sound. Every scenario below does all three except harsh braking, which has no sound.
+How to run the final demo: a scenario happens in CARLA, an alert appears on the dashboard with a text description and a sound clip, and a staff member reviews and resolves it. For the Windows demo, follow [CARLA setup and scene controls](scripts/carla/README.md). Run the siren, break-in, then collision. The eight-scenario list below describes the separate stand-in. The Windows triggers use prerecorded clips and the local API by default.
 
 ## Screen layout
 
@@ -39,14 +37,14 @@ Use this for the first scenario, and repeat steps 2 to 6 for each one after it.
 |---|---|---|
 | 1 | Start the bridge. On **Vehicles**, `carla-01` turns **Online**; select it to show speed and the telemetry chart moving. | The vehicle in CARLA is sending telemetry twice a second and a heartbeat every 10 seconds. The platform decides it is online from the heartbeats alone. |
 | 2 | Go to **Dashboard**. Trigger the scenario in CARLA. | Watch the open alerts. |
-| 3 | The alert appears at the top of **Open alerts**, with the scenario's name under it. A red banner and a notification appear for a high-severity alert. | The vehicle uploaded what its microphone recorded. The audio model classified the clip, and the platform raised this alert a second or two later. |
+| 3 | The alert appears at the top of **Open alerts**, with the scenario's name under it. A red banner and a notification appear for a high-severity alert. | The bridge uploads prerecorded audio. The model classifies siren and glass clips. For a collision, physical contact triggers the alert and the clip illustrates the impact. |
 | 4 | Select the alert. It opens in **Alert Management**. Read out the **Description**, point at **Scenario**, **Confidence** and **Simulation run**, then press play under **Captured evidence**. | This is the text and this is the sound the alert is based on. |
 | 5 | Choose **Acknowledge**. Then choose **Send slow-down** or **Send pull-over**. In CARLA the vehicle slows or stops; on the page the command goes from **Sent** to **Acknowledged**. | The operator's command goes down to the vehicle, and the vehicle confirms it. |
 | 6 | Type an **Action note**, then choose **Resolve**. The alert leaves the list. Switch **View** to **All alerts and history** to show it with its history. | Every status change is recorded with its time. |
 
 ## Scenarios
 
-The stand-in agent plays the same scenarios without CARLA, through the same calls the bridge makes. Use it to rehearse, or as the fallback if CARLA fails on the day. Run it on any machine that has this repository and can reach the platform:
+The stand-in agent plays eight scenarios without CARLA, through the same calls the bridge makes. Use it to rehearse, or as the fallback if CARLA fails on the day. Run it on any machine that has this repository and can reach the platform:
 
 ```bash
 uv run python -m workers.agent --scenario emergency-vehicle --url http://<EC2 address>:8000 --duration 600
@@ -57,7 +55,7 @@ uv run python -m workers.agent --scenario emergency-vehicle --url http://<EC2 ad
 | Order | Scenario | `--scenario` | Alert | Text and sound |
 |---|---|---|---|---|
 | 1 | An ambulance comes up behind the vehicle | `emergency-vehicle` | Emergency Audio Detected, high | Both. The clip is a siren. |
-| 2 | The vehicle hits a stopped car | `collision` | Collision Detected, high | Both. The clip is the impact. |
+| 2 | The vehicle hits a stopped car | `collision` | Collision Detected, high | Both. A glass-breaking clip illustrates impact. |
 | 3 | A window is broken while the vehicle is parked | `break-in` | Glass Break-in Detected, high | Both. The clip is breaking glass. |
 | 4 | A car beside the vehicle sounds its horn | `horn` | Vehicle Alarm Triggered, medium | Both. The clip is a horn. |
 | 5 | A pedestrian steps out and the vehicle brakes hard | `harsh-braking` | Harsh Braking, medium | Text only. |

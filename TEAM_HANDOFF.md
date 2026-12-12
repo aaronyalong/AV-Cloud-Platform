@@ -20,9 +20,9 @@ In the slides and the report, say "two versions of one audio model", not "two au
 
 ## What each of us still has to do
 
-**CARLA bridge (whoever runs CARLA).** The bridge is not in this repository. For the demo it must do what the README's "Connect CARLA or another vehicle agent" section lists:
+**CARLA bridge (whoever runs CARLA).** The [Windows CARLA bridge](scripts/carla/README.md) runs the three recorded scenarios. The stand-in offers eight scenarios separately. The following contract also applies to other bridge implementations:
 
-- Sign in as `edge-agent@example.com` and send the token on every call.
+- Use the demo tenant header locally or supply an edge-agent bearer token when authentication is required.
 - Send a heartbeat every 10 seconds and telemetry twice a second for `carla-01`.
 - For a scenario, upload the recorded sound as a WAV file, then send an `audio_clip` event that names the file and the scenario. For a collision or harsh braking, send that event type with the scenario's name.
 - Ask for commands every second, act on each one, and acknowledge it.

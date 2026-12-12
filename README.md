@@ -108,6 +108,10 @@ Tested on a `t3.small` instance running Ubuntu 26.04 with 20 GiB of storage.
 
 The vehicle `carla-01` in tenant `t-acme` is registered for an outside agent, such as a CARLA bridge. The simulator does not drive it, so everything shown for it comes from what the agent sends. Until it sends a heartbeat it shows as **Never connected**.
 
+### Windows CARLA demo
+
+Follow the [CARLA setup and scene guide](scripts/carla/README.md) for the three tested Windows scenarios. The siren and parked break-in use audio inference. The collision uses a CARLA contact sensor with illustrative audio. Each alert includes a scenario name and replayable evidence. Run only one publisher for `carla-01`.
+
 ### What the agent does
 
 1. **Sign in.** `POST /api/v1/auth/login` with `{"email": "edge-agent@example.com"}`. Send the returned token on every call as `Authorization: Bearer <token>`. It lasts 8 hours. While `AUTH_REQUIRED` is unset, the header `X-Tenant-Id: t-acme` works in its place.
